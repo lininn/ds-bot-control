@@ -2,12 +2,23 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { bundleClient } from '../scripts/build-client.mjs'
+import { bundleClient, bundleOffice, bundleReleaseNotes } from '../scripts/build-client.mjs'
 
 const committed = () => readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+const committedOffice = () => readFileSync(new URL('../office.js', import.meta.url), 'utf8')
+const committedReleaseNotes = () => readFileSync(new URL('../src/shared/release-notes-generated.js', import.meta.url), 'utf8')
+const pluginId = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).name
+
+test('release-notes-generated.js is the build of release-notes.json and CHANGELOG.md', () => {
+  assert.equal(bundleReleaseNotes(), committedReleaseNotes(), 'release-notes-generated.js is stale: run `npm run build` and commit it')
+})
 
 test('client.js is the build of src/client', async () => {
   assert.equal(await bundleClient(), committed(), 'client.js is stale: run `npm run build` and commit it')
+})
+
+test('office.js is the build of src/office', async () => {
+  assert.equal(await bundleOffice(), committedOffice(), 'office.js is stale: run `npm run build` and commit it')
 })
 
 // dsh runs client.js as a classic script that hands a factory to the module loader; the
@@ -17,9 +28,7 @@ test('client.js registers a factory that exports apply and inject', () => {
   runInNewContext(committed(), { window: { __ModuleLoader__: { load: registration => registrations.push(registration) } } })
   assert.equal(registrations.length, 1)
   const [{ id, factory, ...rest }] = registrations
-  // DSH looks the bundle up by package name, so this must follow package.json.
-  const { name } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(id, name)
+  assert.equal(id, pluginId)
   assert.deepEqual(Object.keys(rest), [])
 
   const requested = []
@@ -39,5 +48,5 @@ test('client.js registers a factory that exports apply and inject', () => {
   assert.equal(typeof exports.apply, 'function')
   // No `configForms`: the client never writes the user's DSH settings, such as the
   // work-details mode it once held at `verbose`.
-  assert.deepEqual(Array.from(exports.inject), ['sessions', 'uiWorkspace', 'uiConversation', 'slots', 'theme', 'layout'])
+  assert.deepEqual(Array.from(exports.inject), ['sessions', 'uiWorkspace', 'uiConversation', 'uiSession', 'slots', 'theme', 'layout'])
 })

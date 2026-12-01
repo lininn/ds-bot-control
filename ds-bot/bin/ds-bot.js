@@ -414,4 +414,4 @@ if (runAsMain()) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code })
 }
 
-export { dshArgv, parseArgs, statePaths, statusOf, alive, looksLikeDsh, resolveDsh, hasPlugin, DSH_SPEC }
+export { dshArgv, parseArgs, statePaths, statusOf, alive, looksLikeDsh, resolveDsh, hasPlugin, DSH_SPEC, main as runWebCli }

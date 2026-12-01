@@ -147,6 +147,16 @@ test('a new group conversation waits while the group is working', async (t) => {
   rt.live.delete('ga')
 })
 
+test('a new conversation that fails partway archives the Session it made', async (t) => {
+  const { rt, archived, stop } = await start()
+  t.after(stop)
+  const drop = rt.dropGroupSession
+  rt.dropGroupSession = () => { throw new Error('boom') }
+  t.after(() => { rt.dropGroupSession = drop })
+  await assert.rejects(rt.newRoomConversation('r1'), /boom/)
+  assert.ok(archived.some(([id]) => id === 's1'))
+})
+
 test('a copy of a group takes its members and settings but not its conversation or memory', async (t) => {
   const { rt, folder, saved, memoryFile, stop } = await start()
   t.after(stop)

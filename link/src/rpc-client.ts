@@ -104,12 +104,17 @@ export class RpcClient {
 
   onClose(handler: () => void): () => void {
     this.closeHandlers.add(handler)
+    if (this.closeNotified) {
+      queueMicrotask(() => {
+        if (this.closeHandlers.has(handler)) handler()
+      })
+    }
     return () => this.closeHandlers.delete(handler)
   }
 
   getStats(): TransportStats { return this.transport.getStats() }
 
-  probe(): void { this.transport.probe?.() }
+  probe(timeoutMs?: number): void { this.transport.probe?.(timeoutMs) }
 
   async close(): Promise<void> {
     this.unsubscribeTransport?.()

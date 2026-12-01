@@ -8,7 +8,7 @@ ARG NODE_IMAGE=node:24-bookworm-slim
 FROM ${NODE_IMAGE} AS build
 
 ARG NPM_REGISTRY=https://registry.npmjs.org/
-ARG DSH_VERSION=0.2.2-rc.1
+ARG DSH_VERSION=0.2.2-rc.5
 
 RUN corepack enable \
     && npm config set registry "$NPM_REGISTRY" --global \
@@ -23,7 +23,7 @@ COPY ds-bot/ /src/ds-bot/
 RUN cd /src/ds-bot \
     && mkdir -p /opt/ds-bot \
     && npm pack --pack-destination /opt/ds-bot \
-    && mv /opt/ds-bot/ds-bot-*.tgz /opt/ds-bot/ds-bot.tgz \
+    && mv /opt/ds-bot/*.tgz /opt/ds-bot/ds-bot.tgz \
     && DSH_HOME=/opt/dsh-template dsh plugin --profile web add /opt/ds-bot/ds-bot.tgz
 
 FROM ${NODE_IMAGE}

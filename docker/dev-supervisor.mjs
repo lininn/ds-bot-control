@@ -29,11 +29,13 @@ const POLL_MS = 1500
 
 // What the supervisor watches. The bundles the build writes are not in here,
 // so the rebuild does not trigger the next poll.
-const WATCHED = ['src', 'index.js', 'web-search.js', 'package.json', 'cordis.patch.yml']
+const WATCHED = ['src', 'plugin.js', 'index.js', 'web-search.js', 'package.json', 'cordis.patch.yml']
 
 const log = message => console.log(`[ds-bot-dev] ${message}`)
 
 const IGNORED = /^(node_modules|\.git|\.pnpm-store)$/
+// Generated modules written inside src/ by scripts/build-client.mjs must not re-trigger polling.
+const GENERATED_FILES = new Set(['src/shared/release-notes-generated.js'])
 
 let child = null
 let stopping = false
@@ -191,7 +193,7 @@ const apply = async () => {
   const bundle = files.some(file => file.startsWith('src/client/') || file.startsWith('src/office/')
     || file.startsWith('src/shared/'))
   const host = files.some(file => file.startsWith('src/host/') || file.startsWith('src/shared/')
-    || file === 'index.js' || file === 'web-search.js' || file === 'package.json'
+    || file === 'plugin.js' || file === 'index.js' || file === 'web-search.js' || file === 'package.json'
     || file === 'cordis.patch.yml')
   if (bundle) await rebuild()
   if (host) restart()
@@ -221,8 +223,10 @@ const snapshot = () => {
       if (entry.isDirectory()) {
         walk(full)
       } else if (entry.isFile()) {
+        const relative = full.slice(PLUGIN.length + 1)
+        if (GENERATED_FILES.has(relative)) continue
         try {
-          files.set(full.slice(PLUGIN.length + 1), statSync(full).mtimeMs)
+          files.set(relative, statSync(full).mtimeMs)
         } catch {
           // The file went away between the listing and the stat.
         }

@@ -2,17 +2,39 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 
 // The Bot views take DSH's interface primitives from one module; this shell does not load
-// DSH's interface, so app/ui's own module stands in for that one. Some views (the user's own
-// messages) import the package by name instead of through ./dsh-primitives.js, so both reach
-// the same stand-in; it leaves the primitives it does not draw undefined, and the views skip them.
+// DSH's interface, so app/ui's own module stands in for that one. Bare packages imported
+// by ../ds-bot/src/client/ and ../app/ui/src/ resolve from web/node_modules so CI builds
+// without installing app/ or ds-bot/.
 const primitives = fileURLToPath(new URL('../app/ui/src/primitives.js', import.meta.url))
+const lazySettingsEntry = fileURLToPath(new URL('../app/ui/src/settings-entry-lazy.js', import.meta.url))
+const lazySettingsPages = fileURLToPath(new URL('../app/ui/src/settings-pages-lazy.js', import.meta.url))
 const primitivesPackage = '@deepseek-ai/dsh-client-ui-primitives'
+const webResolved = new Map([
+  ['@deepseek-ai/dsh-llm/assistant-stream', fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-llm/assistant-stream'))],
+  ['@deepseek-ai/dsh-util-values', fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-util-values'))],
+  ['@deepseek-ai/dsh-client-ui-primitives/src/markdown/cjkFriendlyStrong.ts', fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-client-ui-primitives/src/markdown/cjkFriendlyStrong.ts'))],
+  ['@xterm/addon-fit', fileURLToPath(import.meta.resolve('@xterm/addon-fit'))],
+  ['@xterm/xterm', fileURLToPath(import.meta.resolve('@xterm/xterm'))],
+  ['@xterm/xterm/css/xterm.css', fileURLToPath(import.meta.resolve('@xterm/xterm/css/xterm.css'))],
+  ['qrcode-generator', fileURLToPath(import.meta.resolve('qrcode-generator'))],
+  ['deep-view/react', fileURLToPath(import.meta.resolve('deep-view/react'))],
+  ['deep-view/core', fileURLToPath(import.meta.resolve('deep-view/core'))],
+])
+
 const ownPrimitives = {
   name: 'ds-bot-primitives',
   enforce: 'pre',
   resolveId(source, importer) {
-    if (!importer?.replaceAll('\\', '/').includes('/ds-bot/src/client/')) return null
-    return source === './dsh-primitives.js' || source === primitivesPackage ? primitives : null
+    const norm = source.replaceAll('\\', '/')
+    const fromClient = importer?.replaceAll('\\', '/').includes('/ds-bot/src/client/')
+    if ((norm === './dsh-primitives.js' && fromClient)
+      || norm.endsWith('/ds-bot/src/client/dsh-primitives.js')
+      || (norm === primitivesPackage && fromClient)) return primitives
+    if ((norm === './settings-entry.js' && fromClient)
+      || norm.endsWith('/ds-bot/src/client/settings-entry.js')) return lazySettingsEntry
+    if ((norm === './settings-pages.js' && fromClient)
+      || norm.endsWith('/ds-bot/src/client/settings-pages.js')) return lazySettingsPages
+    return webResolved.get(source) ?? null
   },
 }
 
@@ -23,7 +45,12 @@ const ownPrimitives = {
 export default defineConfig({
   base: './',
   plugins: [ownPrimitives],
-  resolve: { dedupe: ['deep-view', 'qrcode-generator', 'react', 'react-dom', 'react-markdown', 'remark-gfm'] },
+  resolve: {
+    alias: {
+      '@xterm/xterm/css/xterm.css': fileURLToPath(import.meta.resolve('@xterm/xterm/css/xterm.css')),
+    },
+    dedupe: ['deep-view', 'qrcode-generator', 'react', 'react-dom', 'react-markdown', 'remark-gfm', 'remark-math'],
+  },
   // The reused sources are in ../app and ../ds-bot; the dev server must read them.
   server: { fs: { allow: ['..'] } },
   build: { outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 2048 },

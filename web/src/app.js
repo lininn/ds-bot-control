@@ -5,13 +5,16 @@ import { Component, createElement as h, Fragment, useEffect, useMemo, useState }
 import { ErrorToast } from '../../ds-bot/src/client/feedback.js'
 import { HeaderPill } from '../../ds-bot/src/client/header.js'
 import { t } from '../../ds-bot/src/client/i18n.js'
+import { PendingLearning } from '../../ds-bot/src/client/learning-card.js'
 import { Overlays } from '../../ds-bot/src/client/overlays.js'
 import { BrandMark, TeamSidebar, YouAvatar } from '../../ds-bot/src/client/sidebar.js'
-import { allThemes, themeCss } from '../../ds-bot/src/client/themes.js'
+import { allThemes, effectsOf, layoutOf, themeCss, widthOf, flatWidthOf } from '../../ds-bot/src/client/themes.js'
+import { paintMode } from '../../app/ui/src/mode.js'
+import { readAppearance } from '../../ds-bot/src/shared/appearance.js'
 import { Chat } from '../../app/ui/src/chat.js'
 import { createTeam } from '../../app/ui/src/team.js'
 
-// The team's theme and accent, as the plugin paints them.
+// The team's theme, accent, layout and mode, as the desktop window paints them.
 function useTheme(prefs) {
   useEffect(() => {
     const theme = allThemes()[prefs?.theme] ?? allThemes().deepseek
@@ -20,8 +23,20 @@ function useTheme(prefs) {
     document.head.append(style)
     if (prefs?.motion) document.body.dataset.btMotion = prefs.motion
     else delete document.body.dataset.btMotion
-    return () => { style.remove() }
-  }, [prefs?.theme, prefs?.accent, prefs?.motion])
+    document.body.dataset.btEffects = effectsOf(prefs)
+    document.body.dataset.btLayout = layoutOf(prefs)
+    document.body.style.setProperty('--bt-msg-w', String(widthOf(prefs) / 100))
+    document.body.style.setProperty('--bt-flat-w', String(flatWidthOf(prefs) / 100))
+    return () => {
+      delete document.body.dataset.btEffects
+      delete document.body.dataset.btLayout
+      document.body.style.removeProperty('--bt-msg-w')
+      document.body.style.removeProperty('--bt-flat-w')
+      style.remove()
+    }
+  }, [prefs])
+  const mode = readAppearance(prefs?.appearance).mode
+  useEffect(() => paintMode(mode), [mode])
 }
 
 // A dialog or panel that fails closes, and the failure shows as a toast; the page stays.
@@ -62,6 +77,7 @@ export function App() {
   const narrow = useMedia('(max-width: 760px)')
   const widePref = hooks.useLayout(state => state.wide)
   const shown = hooks.useShown(id => id)
+  const prefs = hooks.useRoster(value => value.prefs)
   // The window lands on the Main Bot whenever the main view is empty. On a phone that would
   // undo the back button at once, so the list holds the view until a row opens a Session.
   const [listing, setListing] = useState(false)
@@ -81,14 +97,18 @@ export function App() {
   // On a phone the list fills the screen until a conversation opens, so the sidebar keeps
   // its full form: the rail the window collapses to is too narrow to read a Bot's name.
   const wide = narrow || widePref
-  useTheme(hooks.useRoster(value => value.prefs))
+  useTheme(prefs)
   const closeOverlays = (error) => {
     actions.closeSettings()
+    actions.closeReleaseNotes?.()
     actions.closeMemory()
     actions.closeMenu()
     actions.closePanel()
     actions.closePalette()
     actions.closeVoice()
+    actions.closeShortcuts?.()
+    actions.closeSignIn?.()
+    actions.closeInbox?.()
     actions.closeOverlay()
     actions.reportError(error, 'overlay')
   }
@@ -106,12 +126,12 @@ export function App() {
       h('div', { className: 'dsb-side-foot' },
         narrow ? h('button', { type: 'button', className: 'm-switch', onClick: () => location.assign('/devices') }, t('Switch device')) : null,
         h('button', { type: 'button', className: 'dsb-settings', title: t('Settings'), onClick: () => actions.openSettings() }, h(YouAvatar)))),
-    // The details panel makes room by giving the shell's `_centerCol` column a right margin.
-    h('main', { className: 'dsb-main dsb_centerCol' },
+    // The details panel makes room by giving `[data-bt-center]` a right margin.
+    h('main', { className: 'dsb-main', 'data-bt-center': '' },
       h('div', { className: 'dsb-band' }),
       shown ? h(Fragment, { key: shown },
         narrow ? h('button', { type: 'button', className: 'm-back', 'aria-label': t('Back'), title: t('Back'), onClick: () => shellActions.showList() }, '‹') : null,
-        h('div', { className: 'dsb-head' }, h(HeaderPill, { ...views, sessionId: shown, useSession: team.sessionHook(shown) })),
+        h('div', { className: 'dsb-head' }, h(HeaderPill, { ...views, sessionId: shown, useSession: team.sessionHook(shown), PendingLearning })),
         h(Chat, { sessionId: shown, team })) : null),
     h(Contain, { onError: closeOverlays }, h(Overlays, views)),
     h(ErrorToast, views))

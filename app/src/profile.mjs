@@ -4,18 +4,17 @@ import { LEGACY_ENGINE } from './legacy.mjs'
 import { initProfile, loadProfileDirectory, readProfileManifest, resolveProfileDir, writeProfileBundles } from '@deepseek-ai/dsh-app-boot'
 
 export const PROFILE = 'ds-bot'
-// DSH's shared core, DSH's web front end (the window) and voice input, then the Bot team.
-// Bundles the user installs follow.
+// DSH's shared core, DS Bot's own pure-engine layer (../engine, serving ../ui/dist without
+// any DSH Web front-end rows), voice input, then the Bot team. User-installed bundles follow.
 export const BUNDLE_PACKAGE = '@lininn/ds-bot'
-export const BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-experimental-voice-input-bundle', BUNDLE_PACKAGE]
+export const BUNDLES = ['@deepseek-ai/dsh-base', 'dsbot-engine', '@deepseek-ai/dsh-experimental-voice-input-bundle', BUNDLE_PACKAGE]
 // The first-run check reads a copy of the team's chats without the Bot team running on them.
 // DSH reads a log the same way whatever the profile mounts.
 export const CHECK_PROFILE = 'import-check'
-export const CHECK_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
-// Bundles that earlier builds of the app put in its profile: the engine layer of its own window (../engine).
-// `ds-bot` was this fork's package name before it moved to the @lininn scope. A profile from
-// an older build still names it, and DSH would refuse the whole app profile.
-const RETIRED_BUNDLES = [LEGACY_ENGINE, 'dsbot-engine', 'ds-bot']
+export const CHECK_BUNDLES = ['@deepseek-ai/dsh-base', 'dsbot-engine']
+// Bundles that earlier builds of the app put in its profile: the legacy engine, DSH Web, and
+// the unscoped `ds-bot` package name before this fork moved to @lininn/ds-bot.
+export const RETIRED_BUNDLES = [LEGACY_ENGINE, '@deepseek-ai/dsh-web-app', 'ds-bot']
 // The app's own manifest is the installation: DSH imports plugins only from the installation's dependency
 // graph, resolves bundles there first, and keeps the bundles it names as direct dependencies from removal.
 export const INSTALL_ANCHOR = fileURLToPath(new URL('../package.json', import.meta.url))

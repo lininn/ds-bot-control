@@ -16,6 +16,7 @@ export function RelayPage({ actions, Section, Row }) {
   const alive = useRef(true)
 
   const refresh = useCallback(() => {
+    if (!actionsRef.current?.relayStatus) return
     actionsRef.current.relayStatus()
       .then((next) => {
         if (!alive.current) return

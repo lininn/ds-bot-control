@@ -6,6 +6,7 @@ import { install } from '../src/host/dsh-update.js'
 import { encodeName } from '../src/host/update.js'
 
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const ENCODED = encodeName(PKG.name)
 const flush = async () => { for (let index = 0; index < 8; index += 1) await Promise.resolve() }
 const realFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = realFetch })
@@ -50,7 +51,7 @@ function fakeChild(code) {
   return child
 }
 
-const registryLatest = dsBot => ({ [`https://registry.npmjs.org/${encodeName(PKG.name)}/latest`]: { version: PKG.version, dsBot } })
+const registryLatest = dsBot => ({ [`https://registry.npmjs.org/${ENCODED}/latest`]: { version: PKG.version, dsBot } })
 const githubLatest = (tag, manifest) => ({
   'https://api.github.com/repos/lininn/ds-bot-control/releases/latest': { tag_name: tag },
   [`https://raw.githubusercontent.com/lininn/ds-bot-control/${tag}/ds-bot/package.json`]: manifest,
@@ -71,22 +72,21 @@ test('the newest released bot declares the verified DSH, offered to an older npm
 })
 
 test('a verified version older than the running one is still offered, for a broken release', async () => {
-  // Newer than the package's own floor, older than the running DSH.
-  const { rt } = start({ current: '9.9.9', source: `${PKG.name}@^${PKG.version}`, answers: registryLatest({ verifiedDsh: '0.2.2' }) })
+  const { rt } = start({ current: '9.9.9', source: `${PKG.name}@^${PKG.version}`, answers: registryLatest({ verifiedDsh: '0.2.1-alpha.1' }) })
   const view = await rt.dshUpdateCheck()
-  assert.equal(view.verified, '0.2.2')
+  assert.equal(view.verified, '0.2.1-alpha.1')
   assert.equal(view.available, true)
 })
 
-test('a registry that names no verified version falls back to the running package\'s own', async () => {
+test('without any verified version nothing is offered', async () => {
   const { rt } = start({ source: `${PKG.name}@^${PKG.version}` })
   const view = await rt.dshUpdateCheck()
-  assert.equal(view.verified, PKG.dsBot.verifiedDsh)
-  assert.equal(view.available, true)
+  assert.equal(view.verified, null)
+  assert.equal(view.available, false)
 })
 
 test('the running version matching the verified one offers nothing', async () => {
-  const { rt } = start({ current: PKG.dsBot.verifiedDsh, source: `${PKG.name}@^${PKG.version}` })
+  const { rt } = start({ source: `${PKG.name}@^${PKG.version}`, answers: registryLatest({ verifiedDsh: '0.1.0' }) })
   assert.equal((await rt.dshUpdateCheck()).available, false)
   assert.throws(() => rt.dshUpdateStart(), /No DSH update/)
 })
@@ -100,7 +100,7 @@ test('a minBot newer than the running bot gates the DSH update until the bot goe
 })
 
 test('a git or local install asks the public repo\'s latest release for its declaration', async () => {
-  for (const source of ['github:lininn/ds-bot-control#v0.1.0&path:/ds-bot', 'link:/work/ds-bot', undefined]) {
+  for (const source of ['github:Fei2411/DS-Bot#v0.1.0&path:/ds-bot', 'link:/work/ds-bot', undefined]) {
     const { rt, fetched } = start({ source, answers: githubLatest('v9.0.0', { dsBot: { verifiedDsh: '8.8.8' } }) })
     const view = await rt.dshUpdateCheck()
     assert.equal(view.verified, '8.8.8')

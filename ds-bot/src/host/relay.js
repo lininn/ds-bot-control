@@ -593,7 +593,7 @@ export function install(rt) {
   rt.relay = createRelayController({
     home: rt.home,
     config: config ?? {},
-    handle: (endpoint, payload, signal) => rt.handle(endpoint, payload, signal),
+    handle: (endpoint, payload, signal) => (rt.handle ?? rt.channelCall)(endpoint, payload, signal),
     subscribeFeed: subscriber => rt.feedTap(subscriber),
     readOnly: () => rt.readOnly?.(),
     logger: ctx.logger ?? console,

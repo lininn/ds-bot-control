@@ -1,4 +1,4 @@
-import { createElement as h, useRef, useState } from 'react'
+import { createElement as h, useEffect, useRef, useState } from 'react'
 import { FishLogo } from './dsh-primitives.js'
 import { PlusIcon, PeopleIcon, ArrowUpIcon } from './icons.js'
 import { AdminStar, BotMark } from './mark.js'
@@ -7,6 +7,7 @@ import { CreateBot } from './create-bot.js'
 import { QUICK_EDGES, useFlip, useGlide, useMorph } from './motion.js'
 import { t } from './i18n.js'
 import { sendsOnEnter } from './enter-key.js'
+import { PasteCard, foldPastedText } from './paste-card.js'
 
 export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const [query, setQuery] = useState('')
@@ -15,12 +16,16 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   // A new group chat picks its admin first, then the other members.
   const [admin, setAdmin] = useState(null)
   const [message, setMessage] = useState('')
+  // A long paste waits here as a card; it goes with the message whole.
+  const [pasted, setPasted] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [cursor, setCursor] = useState(0)
   // The Create Bot form, opened straight from 'create' mode or from the list.
   const [draft, setDraft] = useState(mode === 'create' ? { name: '', fromList: false, sectionId } : null)
   const inputRef = useRef(null)
+  const messageRef = useRef(null)
+  const draftText = () => `${message}${pasted?.text ?? ''}`
   const close = () => actions.closeOverlay()
   useEscape(close)
   const wanted = query.trim().toLowerCase()
@@ -52,7 +57,7 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
     if (bot.hidden || (sectionId && bot.sectionId !== sectionId)) {
       await actions.setFlags(bot.id, { ...(bot.hidden ? { hidden: false } : {}), ...(sectionId ? { sectionId } : {}) })
     }
-    if (message.trim()) await actions.send(bot.id, message.trim())
+    if (draftText().trim()) await actions.send(bot.id, draftText().trim())
     actions.openSession(bot.id)
     close()
   })
@@ -72,7 +77,7 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   // else the admin opens by asking what the group is for.
   const makeGroup = async () => {
     if (admin === null || picked.length === 0) return
-    const text = message.trim()
+    const text = draftText().trim()
     const room = await actions.createRoom([admin, ...picked], { admin, ...(sectionId ? { sectionId } : {}), ...(text ? {} : { greet: true }) })
     if (text) await actions.send(room.id, text)
     actions.openSession(room.id)
@@ -80,7 +85,7 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   }
   const createGroup = () => run(makeGroup)
   const sendMessage = () => run(async () => {
-    const text = message.trim()
+    const text = draftText().trim()
     if (group && admin !== null) { await makeGroup(); return }
     if (text === '' || picked.length === 0) return
     if (picked.length === 1) {
@@ -114,10 +119,20 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   useFlip(glide.box, listed, '[data-flip]')
   const drop = useRef(null)
   useMorph(drop, listed)
+  // Ignore hover events that arrive without real pointer movement (scrolling rows under a
+  // resting cursor, opening animation, or keyboard scrollIntoView), and only scroll the
+  // active row into view when moved by the keyboard.
+  const pointerRef = useRef(null)
+  const scrollActiveRef = useRef(false)
+  useEffect(() => {
+    if (!scrollActiveRef.current) return
+    scrollActiveRef.current = false
+    glide.box.current?.querySelector('[aria-selected=true]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [active, listed])
   if (draft) {
     return h('div', { className: 'bt-pane', style: { left: paneLeft } },
       h(CreateBot, {
-        roster, actions, start: draft, brief: message.trim(), canGoBack: draft.fromList,
+        roster, actions, start: draft, brief: draftText().trim(), canGoBack: draft.fromList,
         onBack: draft.fromList ? () => { setDraft(null); setTimeout(() => inputRef.current?.focus()) } : close,
         onCreated: created,
       }))
@@ -131,53 +146,76 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   }
   return h('div', { className: 'bt-pane', style: { left: paneLeft } },
     h('div', { className: 'bt-newchat', role: 'dialog', 'aria-label': mode === 'search' ? t('Search') : t('New chat') },
-      h('div', { className: 'bt-to' },
-        h('span', { className: 'bt-to-label' }, t('To:')),
-        adminBot ? h('span', { key: adminBot.id, className: 'bt-token bt-token-admin', title: t('Admin') },
-          h(BotMark, { bot: adminBot, size: 16 }), adminBot.name, h(AdminStar),
-          h('button', { type: 'button', 'aria-label': t('Remove {name}', { name: adminBot.name }), onClick: () => setAdmin(null) }, '×')) : null,
-        choosingAdmin ? h('span', { className: 'bt-to-star', 'aria-hidden': true }, h(AdminStar)) : null,
-        pickedBots.map(bot => h('span', { key: bot.id, className: 'bt-token' },
-          h(BotMark, { bot: bot, size: 16 }), bot.name,
-          h('button', { type: 'button', 'aria-label': t('Remove {name}', { name: bot.name }), onClick: () => setPicked(current => current.filter(id => id !== bot.id)) }, '×'))),
-        h('input', {
-          ref: inputRef, autoFocus: true, value: query, 'aria-label': t('Recipient'),
-          placeholder: mode === 'search' ? t('Search Bots…') : choosingAdmin ? t('Choose the group admin') : group ? t('Who to chat with…') : t('Start a chat with…'),
-          onChange: (event) => { setQuery(event.target.value); setCursor(0) },
-          onKeyDown: (event) => {
-            if (event.nativeEvent.isComposing) return
-            if (event.key === 'ArrowDown') { event.preventDefault(); setCursor(Math.min(active + 1, options.length - 1)) }
-            else if (event.key === 'ArrowUp') { event.preventDefault(); setCursor(Math.max(active - 1, 0)) }
-            else if (event.key === 'Enter' && options[active]) { event.preventDefault(); options[active].run() }
-            else if (event.key === 'Backspace' && query === '') unpick()
-          },
-        }),
-        group && admin !== null ? h('button', {
-          type: 'button', className: 'bt-send bt-to-create', disabled: busy || picked.length === 0,
-          title: picked.length === 0 ? t('Add at least one more Bot') : undefined, onClick: createGroup,
-        }, t('Create group chat')) : null,
-        h('button', { type: 'button', className: 'bt-x', 'aria-label': t('Close new chat'), onClick: close }, '×')),
-      h('div', { ref: drop, className: 'bt-drop' }, h('div', { ref: glide.box, role: 'listbox', 'aria-label': t('Recipients'), className: 'bt-drop-list' },
+      h('div', { className: 'bt-to-wrap' },
+        h('div', { className: 'bt-to' },
+          h('span', { className: 'bt-to-label' }, t('To:')),
+          adminBot ? h('span', { key: adminBot.id, className: 'bt-token bt-token-admin', title: t('Admin') },
+            h(BotMark, { bot: adminBot, size: 16 }), adminBot.name, h(AdminStar),
+            h('button', { type: 'button', 'aria-label': t('Remove {name}', { name: adminBot.name }), onClick: () => setAdmin(null) }, '×')) : null,
+          choosingAdmin ? h('span', { className: 'bt-to-star', 'aria-hidden': true }, h(AdminStar)) : null,
+          pickedBots.map(bot => h('span', { key: bot.id, className: 'bt-token' },
+            h(BotMark, { bot: bot, size: 16 }), bot.name,
+            h('button', { type: 'button', 'aria-label': t('Remove {name}', { name: bot.name }), onClick: () => setPicked(current => current.filter(id => id !== bot.id)) }, '×'))),
+          h('input', {
+            ref: inputRef, autoFocus: true, value: query, 'aria-label': t('Recipient'),
+            placeholder: mode === 'search' ? t('Search Bots…') : choosingAdmin ? t('Choose the group admin') : group ? t('Who to chat with…') : t('Start a chat with…'),
+            onChange: (event) => { setQuery(event.target.value); setCursor(0) },
+            onKeyDown: (event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
+              if (event.key === 'ArrowDown') { event.preventDefault(); scrollActiveRef.current = true; setCursor(Math.min(active + 1, options.length - 1)) }
+              else if (event.key === 'ArrowUp') { event.preventDefault(); scrollActiveRef.current = true; setCursor(Math.max(active - 1, 0)) }
+              else if (event.key === 'Enter' && options[active]) { event.preventDefault(); options[active].run() }
+              else if (event.key === 'Backspace' && query === '') unpick()
+            },
+          }),
+          group && admin !== null ? h('button', {
+            type: 'button', className: 'bt-send bt-to-create', disabled: busy || picked.length === 0,
+            title: picked.length === 0 ? t('Add at least one more Bot') : undefined, onClick: createGroup,
+          }, t('Create group chat')) : null,
+          h('button', { type: 'button', className: 'bt-x', 'aria-label': t('Close new chat'), onClick: close }, '×')),
+        h('div', { ref: drop, className: 'bt-drop' }, h('div', { ref: glide.box, role: 'listbox', 'aria-label': t('Recipients'), className: 'bt-drop-list' },
         h('span', { ref: glide.thumb, className: 'bt-thumb', 'aria-hidden': true }),
         options.length === 0 ? h('div', { className: 'bt-hint' }, mode === 'search' ? t('No Bots match') : t('Type a name to create a Bot'))
           : options.map((option, index) => h('button', {
               key: option.key, type: 'button', role: 'option', className: 'bt-option', 'aria-selected': index === active, 'data-flip': option.key,
-              onMouseEnter: () => setCursor(index), onClick: option.run,
+              onMouseMove: (event) => {
+                const x = event?.clientX
+                const y = event?.clientY
+                if (Number.isFinite(x) && Number.isFinite(y)) {
+                  const last = pointerRef.current
+                  if (last && last.x === x && last.y === y) return
+                  pointerRef.current = { x, y }
+                }
+                if (active !== index) setCursor(index)
+              },
+              onClick: option.run,
             },
             option.bot ? h(BotMark, { bot: option.bot, size: 22 }) : h('span', { className: 'bt-option-icon' }, option.icon),
             h('span', { className: 'bt-option-label' }, option.label),
-            option.hint && index === active ? h('span', { className: 'bt-option-hint' }, option.hint) : null)))),
+            option.hint && index === active ? h('span', { className: 'bt-option-hint' }, option.hint) : null))))),
       h('div', { className: 'bt-nc-spacer' }),
       error ? h('div', { className: 'bt-error' }, error) : null,
       h('div', { className: 'bt-nc-compose' },
+        pasted === null ? null : h('div', { className: 'bt-paste-dock' }, h(PasteCard, {
+          text: pasted.text,
+          onPutBack: () => { setMessage(current => `${current}${pasted.text}`); setPasted(null); messageRef.current?.focus() },
+          onRemove: () => setPasted(null),
+        })),
         h('div', { className: 'bt-nc-card' },
           h('span', { className: 'bt-nc-plus', 'aria-hidden': true }, h(PlusIcon)),
           h('textarea', {
-            rows: 1, value: message, placeholder, 'aria-label': placeholder,
+            ref: messageRef, rows: 1, value: message, placeholder, 'aria-label': placeholder,
             onChange: event => setMessage(event.target.value),
+            onPaste: (event) => {
+              if ((event.clipboardData?.files?.length ?? 0) > 0) return
+              const kept = foldPastedText(event.clipboardData?.getData('text/plain') ?? '')
+              if (kept === null) return
+              event.preventDefault()
+              setPasted({ text: kept })
+            },
             onKeyDown: (event) => {
               if (event.key === 'Enter' && sendsOnEnter(roster.prefs) && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); sendMessage() }
             },
           }),
-          h('button', { type: 'button', className: 'bt-nc-send', 'aria-label': t('Send message'), disabled: busy || message.trim() === '' || picked.length === 0, onClick: sendMessage }, h(ArrowUpIcon))))))
+          h('button', { type: 'button', className: 'bt-nc-send', 'aria-label': t('Send message'), disabled: busy || draftText().trim() === '' || picked.length === 0, onClick: sendMessage }, h(ArrowUpIcon))))))
 }

@@ -6,15 +6,46 @@ import { afterEach, test } from 'node:test'
 import { cleanVersion, encodeName, install, newer, sourceOf } from '../src/host/update.js'
 
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const ENCODED = encodeName(PKG.name)
 const flush = async () => { for (let index = 0; index < 14; index += 1) await Promise.resolve() }
+// Longer chains than `flush` covers: wait until the update leaves 'installing'.
+const settle = async (rt) => { for (let index = 0; index < 200 && (await rt.updateCheck()).phase === 'installing'; index += 1) await Promise.resolve() }
 const realFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = realFetch })
 
+test('startup update checks wait 90 seconds, but manual checks run immediately', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let listed = 0
+  let stop
+  const rt = {
+    ctx: {
+      get: name => name === 'pluginManager' ? { listBundles: async () => { listed++; return [] } } : undefined,
+      effect: execute => { stop = execute() },
+    },
+    config: {},
+    warn: () => {},
+  }
+  install(rt)
+  t.mock.timers.tick(89_999)
+  assert.equal(listed, 0)
+  t.mock.timers.tick(1)
+  await flush()
+  assert.equal(listed, 1)
+
+  install(rt)
+  await rt.updateCheck({ fresh: true })
+  assert.equal(listed, 2)
+  stop()
+  t.mock.timers.tick(90_000)
+  assert.equal(listed, 2)
+})
+
 // The update module alone, on a stub plugin manager and a scripted fetch.
-function start({ source, registries, answers = {}, result = { application: 'restart-required' }, remove = { application: 'applied' }, config = {}, profileDir, home }) {
+function start({ source, registries, answers = {}, result = { application: 'restart-required' }, remove = { application: 'applied' }, enable = { application: 'applied', changed: true }, config = {}, profileDir, home }) {
   const fetched = []
   const installs = []
   const removes = []
+  const enables = []
   const warnings = []
   globalThis.fetch = async (url) => {
     fetched.push(url)
@@ -28,6 +59,7 @@ function start({ source, registries, answers = {}, result = { application: 'rest
     registries: async () => registries ?? { registry: null, fallbackRegistries: ['https://registry.npmmirror.com/'], resolved: 'https://registry.npmjs.org/' },
     installBundle: async (spec, options) => { installs.push([spec, options]); return typeof result === 'function' ? result(installs.length) : result },
     removeBundle: async (name) => { removes.push(name); return typeof remove === 'function' ? remove() : remove },
+    setBundleEnabled: async (name, on) => { enables.push([name, on]); return typeof enable === 'function' ? enable() : enable },
   }
   const rt = {
     ctx: { get: name => (name === 'pluginManager' ? pluginManager : name === 'profileContext' && profileDir ? { dir: profileDir } : undefined), effect() {} },
@@ -36,7 +68,7 @@ function start({ source, registries, answers = {}, result = { application: 'rest
     warn: (...args) => warnings.push(args),
   }
   install(rt)
-  return { rt, fetched, installs, removes, warnings }
+  return { rt, fetched, installs, removes, enables, warnings }
 }
 
 test('versions compare in semver order and lose their v and build metadata', () => {
@@ -58,10 +90,10 @@ test('the install source decides where a newer version is looked for', () => {
   assert.deepEqual(sourceOf('npm:ds-bot@^0.1.0'), { kind: 'registry' })
   assert.deepEqual(sourceOf('link:E:/项目库/My Bots/ds-bot'), { kind: 'path' })
   assert.deepEqual(sourceOf('/home/user/ds-bot'), { kind: 'path' })
-  assert.deepEqual(sourceOf('github:lininn/ds-bot-control#v0.1.0&path:/ds-bot'),
-    { kind: 'git', owner: 'lininn', repo: 'ds-bot-control', ref: 'v0.1.0', rest: ['path:/ds-bot'] })
-  assert.deepEqual(sourceOf('git+https://github.com/lininn/ds-bot-control.git#main'),
-    { kind: 'git', owner: 'lininn', repo: 'ds-bot-control', rest: [] })
+  assert.deepEqual(sourceOf('github:Fei2411/DS-Bot#v0.1.0&path:/ds-bot'),
+    { kind: 'git', owner: 'Fei2411', repo: 'DS-Bot', ref: 'v0.1.0', rest: ['path:/ds-bot'] })
+  assert.deepEqual(sourceOf('git+https://github.com/Fei2411/DS-Bot.git#main'),
+    { kind: 'git', owner: 'Fei2411', repo: 'DS-Bot', rest: [] })
   assert.deepEqual(sourceOf('https://example.com/ds-bot-0.1.0.tgz'), { kind: 'tarball' })
   assert.deepEqual(sourceOf(undefined), { kind: 'unknown' })
 })
@@ -70,13 +102,13 @@ test('a registry install finds the newest version on the next registry and insta
   const { rt, fetched, installs } = start({
     source: `${PKG.name}@^${PKG.version}`,
     answers: {
-      [`https://registry.npmjs.org/${encodeName(PKG.name)}/latest`]: new Error('offline'),
-      [`https://registry.npmmirror.com/${encodeName(PKG.name)}/latest`]: { version: '9.0.0' },
+      [`https://registry.npmjs.org/${ENCODED}/latest`]: new Error('offline'),
+      [`https://registry.npmmirror.com/${ENCODED}/latest`]: { version: '9.0.0' },
     },
     result: { application: 'restart-required', version: '9.0.0' },
   })
   const view = await rt.updateCheck()
-  assert.deepEqual(fetched, [`https://registry.npmjs.org/${encodeName(PKG.name)}/latest`, `https://registry.npmmirror.com/${encodeName(PKG.name)}/latest`])
+  assert.deepEqual(fetched, [`https://registry.npmjs.org/${ENCODED}/latest`, `https://registry.npmmirror.com/${ENCODED}/latest`])
   assert.equal(view.available, true)
   assert.equal(view.latest, '9.0.0')
   assert.equal(view.current, PKG.version)
@@ -95,11 +127,11 @@ test('a private registry of pnpm\'s own is asked alone, and an answer stands for
   const { rt, fetched } = start({
     source: `${PKG.name}@^${PKG.version}`,
     registries: { registry: null, fallbackRegistries: ['https://registry.npmmirror.com/'], resolved: 'https://npm.corp.example/' },
-    answers: { [`https://npm.corp.example/${encodeName(PKG.name)}/latest`]: { version: PKG.version } },
+    answers: { [`https://npm.corp.example/${ENCODED}/latest`]: { version: PKG.version } },
   })
   const view = await rt.updateCheck()
   assert.equal(view.available, false)
-  assert.deepEqual(fetched, [`https://npm.corp.example/${encodeName(PKG.name)}/latest`])
+  assert.deepEqual(fetched, [`https://npm.corp.example/${ENCODED}/latest`])
   await rt.updateCheck()
   assert.equal(fetched.length, 1)
   await rt.updateCheck({ fresh: true })
@@ -108,15 +140,15 @@ test('a private registry of pnpm\'s own is asked alone, and an answer stands for
 
 test('a versioned GitHub install follows the latest release tag and keeps its path', async () => {
   const { rt, installs } = start({
-    source: 'github:lininn/ds-bot-control#v0.1.0&path:/ds-bot',
-    answers: { 'https://api.github.com/repos/lininn/ds-bot-control/releases/latest': { tag_name: 'v9.1.0' } },
+    source: 'github:Fei2411/DS-Bot#v0.1.0&path:/ds-bot',
+    answers: { 'https://api.github.com/repos/Fei2411/DS-Bot/releases/latest': { tag_name: 'v9.1.0' } },
   })
   const view = await rt.updateCheck()
   assert.equal(view.available, true)
   assert.equal(view.latest, '9.1.0')
   rt.updateStart()
   await flush()
-  assert.deepEqual(installs, [['github:lininn/ds-bot-control#v9.1.0&path:/ds-bot', {}]])
+  assert.deepEqual(installs, [['github:Fei2411/DS-Bot#v9.1.0&path:/ds-bot', {}]])
 })
 
 test('a versioned GitHub install follows the release to the repository\'s current address', async () => {
@@ -125,7 +157,7 @@ test('a versioned GitHub install follows the release to the repository\'s curren
     answers: {
       'https://api.github.com/repos/old-owner/retired-dsbot/releases/latest': {
         tag_name: 'v9.1.0',
-        html_url: 'https://github.com/lininn/ds-bot-control/releases/tag/v9.1.0',
+        html_url: 'https://github.com/Fei2411/DS-Bot/releases/tag/v9.1.0',
       },
     },
   })
@@ -134,11 +166,11 @@ test('a versioned GitHub install follows the release to the repository\'s curren
   assert.equal(view.latest, '9.1.0')
   rt.updateStart()
   await flush()
-  assert.deepEqual(installs, [['github:lininn/ds-bot-control#v9.1.0&path:/ds-bot', {}]])
+  assert.deepEqual(installs, [['github:Fei2411/DS-Bot#v9.1.0&path:/ds-bot', {}]])
 })
 
 test('a linked checkout, an unversioned git install, or a disabled check never asks the network', async () => {
-  for (const source of [`link:/work/${PKG.name}`, 'github:lininn/ds-bot-control#main', undefined]) {
+  for (const source of [`link:/work/${PKG.name}`, 'github:Fei2411/DS-Bot#main', undefined]) {
     const { rt, fetched } = start({ source })
     const view = await rt.updateCheck()
     assert.equal(view.available, false)
@@ -153,7 +185,7 @@ test('a linked checkout, an unversioned git install, or a disabled check never a
 test('in the desktop app, which updates as a whole, it never asks the network and offers nothing', async (t) => {
   process.env.DS_BOT_APP = '1'
   t.after(() => { delete process.env.DS_BOT_APP })
-  const { rt, fetched } = start({ source: `${PKG.name}@^${PKG.version}`, answers: { [`https://registry.npmjs.org/${encodeName(PKG.name)}/latest`]: { version: '9.0.0' } } })
+  const { rt, fetched } = start({ source: `${PKG.name}@^${PKG.version}`, answers: { [`https://registry.npmjs.org/${ENCODED}/latest`]: { version: '9.0.0' } } })
   const view = await rt.updateCheck({ fresh: true })
   assert.equal(view.source, 'app')
   assert.equal(view.available, false)
@@ -179,7 +211,7 @@ test('without a source from the plugin manager, the profile\'s own dependency en
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { [PKG.name]: `^${PKG.version}` } }))
   const { rt } = start({
     profileDir: dir,
-    answers: { [`https://registry.npmjs.org/${encodeName(PKG.name)}/latest`]: { version: '9.0.0' } },
+    answers: { [`https://registry.npmjs.org/${ENCODED}/latest`]: { version: '9.0.0' } },
   })
   const view = await rt.updateCheck()
   assert.equal(view.source, 'registry')
@@ -193,7 +225,7 @@ test('a check that finds nothing clears the version a check before it found', as
   const dir = mkdtempSync(join(tmpdir(), 'ds-bot-update-'))
   const setSource = source => writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { [PKG.name]: source } }))
   setSource(`^${PKG.version}`)
-  const latest = `https://registry.npmjs.org/${encodeName(PKG.name)}/latest`
+  const latest = `https://registry.npmjs.org/${ENCODED}/latest`
   const answers = { [latest]: { version: '9.0.0' } }
   const { rt } = start({ profileDir: dir, answers })
   const offered = await rt.updateCheck()
@@ -219,7 +251,7 @@ test('a failed install reports why and can be tried again', async () => {
   const { rt, installs } = start({
     source: `${PKG.name}@^${PKG.version}`,
     config: { updateRegistry: 'https://registry.example' },
-    answers: { [`https://registry.example/${encodeName(PKG.name)}/latest`]: { version: '9.0.0' } },
+    answers: { [`https://registry.example/${ENCODED}/latest`]: { version: '9.0.0' } },
     result: () => (++attempt === 1
       ? { application: 'failed', error: { code: 'incompatible-version', diagnostic: 'needs a newer DSH' } }
       : { application: 'restart-required', version: '9.0.0' }),
@@ -250,7 +282,7 @@ test('a plain refusal or success needs no removal and writes no note', async () 
   const { rt, installs, removes } = start({
     source: `${PKG.name}@^${PKG.version}`,
     config: { updateRegistry: 'https://registry.example' },
-    answers: { [`https://registry.example/${encodeName(PKG.name)}/latest`]: { version: '9.0.0' } },
+    answers: { [`https://registry.example/${ENCODED}/latest`]: { version: '9.0.0' } },
     result: { application: 'restart-required', version: '9.0.0' },
     home,
   })
@@ -270,7 +302,7 @@ test('an already-installed refusal removes the bundle, reinstalls and leaves a n
   const { rt, installs, removes } = start({
     source: `${PKG.name}@^${PKG.version}`,
     config: { updateRegistry: 'https://registry.example' },
-    answers: { [`https://registry.example/${encodeName(PKG.name)}/latest`]: { version: '9.0.0' } },
+    answers: { [`https://registry.example/${ENCODED}/latest`]: { version: '9.0.0' } },
     result: (count) => {
       calls.push(`install${count}`)
       return count === 1 ? { error: { code: 'already-installed' } } : { application: 'applied', version: '9.0.0' }
@@ -297,10 +329,10 @@ test('an already-installed refusal removes the bundle, reinstalls and leaves a n
 
 test('a failed removal fails the update without a second install', async () => {
   const home = newHome()
-  const { rt, installs, removes } = start({
+  const { rt, installs, removes, enables } = start({
     source: `${PKG.name}@^${PKG.version}`,
     config: { updateRegistry: 'https://registry.example' },
-    answers: { [`https://registry.example/${encodeName(PKG.name)}/latest`]: { version: '9.0.0' } },
+    answers: { [`https://registry.example/${ENCODED}/latest`]: { version: '9.0.0' } },
     result: count => (count === 1 ? { error: { code: 'already-installed' } } : { application: 'applied', version: '9.0.0' }),
     remove: { error: { code: 'bundle-in-use' } },
     home,
@@ -313,6 +345,74 @@ test('a failed removal fails the update without a second install', async () => {
   const view = await rt.updateCheck()
   assert.equal(view.phase, 'failed')
   assert.equal(view.error, 'bundle-in-use')
+  assert.deepEqual(enables, [])
+  assert.equal(existsSync(join(home, 'update.json')), false)
+  rmSync(home, { recursive: true, force: true, maxRetries: 5 })
+})
+
+test('a removal that fails after it took the bundle out of the profile selects it again', async () => {
+  const home = newHome()
+  const { rt, installs, removes, enables } = start({
+    source: `${PKG.name}@^${PKG.version}`,
+    config: { updateRegistry: 'https://registry.example' },
+    answers: { [`https://registry.example/${ENCODED}/latest`]: { version: '9.0.0' } },
+    result: count => (count === 1 ? { error: { code: 'already-installed' } } : { application: 'applied', version: '9.0.0' }),
+    remove: { changed: true, error: { code: 'operation-error', diagnostic: 'pnpm: remove failed' } },
+    home,
+  })
+  await rt.updateCheck()
+  rt.updateStart()
+  await settle(rt)
+  assert.deepEqual(removes, [PKG.name])
+  assert.deepEqual(enables, [[PKG.name, true]])
+  assert.equal(installs.length, 1)
+  const view = await rt.updateCheck()
+  assert.equal(view.phase, 'failed')
+  assert.equal(view.error, 'pnpm: remove failed')
+  assert.equal(noteIn(home).error, `pnpm: remove failed; ${PKG.name} was enabled again`)
+  rmSync(home, { recursive: true, force: true, maxRetries: 5 })
+})
+
+test('when selecting the bundle again fails too, the old version is installed again', async () => {
+  const home = newHome()
+  const { rt, installs, enables } = start({
+    source: `${PKG.name}@^${PKG.version}`,
+    config: { updateRegistry: 'https://registry.example' },
+    answers: { [`https://registry.example/${ENCODED}/latest`]: { version: '9.0.0' } },
+    result: count => (count === 1 ? { error: { code: 'already-installed' } } : { application: 'applied', version: PKG.version }),
+    remove: { changed: true, error: { code: 'bundle-in-use' } },
+    enable: { application: 'failed', error: { code: 'unknown-plugin' } },
+    home,
+  })
+  await rt.updateCheck()
+  rt.updateStart()
+  await settle(rt)
+  assert.equal(enables.length, 1)
+  assert.equal(installs.length, 2)
+  assert.equal(installs[1][0], `${PKG.name}@${PKG.version}`)
+  assert.equal(noteIn(home).error, `bundle-in-use; ${PKG.name}@${PKG.version} was reinstalled`)
+  assert.equal((await rt.updateCheck()).phase, 'failed')
+  rmSync(home, { recursive: true, force: true, maxRetries: 5 })
+})
+
+test('a removal that throws ran nothing, so nothing is undone', async () => {
+  const home = newHome()
+  const { rt, installs, enables } = start({
+    source: `${PKG.name}@^${PKG.version}`,
+    config: { updateRegistry: 'https://registry.example' },
+    answers: { [`https://registry.example/${ENCODED}/latest`]: { version: '9.0.0' } },
+    result: count => (count === 1 ? { error: { code: 'already-installed' } } : { application: 'applied', version: '9.0.0' }),
+    remove: () => { throw new Error('lock timeout') },
+    home,
+  })
+  await rt.updateCheck()
+  rt.updateStart()
+  await settle(rt)
+  assert.deepEqual(enables, [])
+  assert.equal(installs.length, 1)
+  const view = await rt.updateCheck()
+  assert.equal(view.phase, 'failed')
+  assert.equal(view.error, 'lock timeout')
   assert.equal(existsSync(join(home, 'update.json')), false)
   rmSync(home, { recursive: true, force: true, maxRetries: 5 })
 })
@@ -322,7 +422,7 @@ test('a failed reinstall writes its reason into the note', async () => {
   const { rt } = start({
     source: `${PKG.name}@^${PKG.version}`,
     config: { updateRegistry: 'https://registry.example' },
-    answers: { [`https://registry.example/${encodeName(PKG.name)}/latest`]: { version: '9.0.0' } },
+    answers: { [`https://registry.example/${ENCODED}/latest`]: { version: '9.0.0' } },
     result: count => (count === 1 ? { error: { code: 'already-installed' } } : { error: { code: 'operation-error', diagnostic: 'pnpm: tarball 500' } }),
     home,
   })
@@ -341,7 +441,7 @@ test('a reinstall refused by an application state also puts the old version back
   const { rt, installs } = start({
     source: `${PKG.name}@^${PKG.version}`,
     config: { updateRegistry: 'https://registry.example' },
-    answers: { [`https://registry.example/${encodeName(PKG.name)}/latest`]: { version: '9.0.0' } },
+    answers: { [`https://registry.example/${ENCODED}/latest`]: { version: '9.0.0' } },
     result: count => (count === 1 ? { error: { code: 'already-installed' } } : count === 2 ? { application: 'failed' } : { application: 'applied', version: PKG.version }),
     home,
   })
@@ -362,7 +462,7 @@ test('a newer release is offered in the run that reported the last update', asyn
   const { rt } = start({
     home,
     source: `${PKG.name}@^${PKG.version}`,
-    answers: { [`https://registry.npmjs.org/${encodeName(PKG.name)}/latest`]: { version: '9.0.0' } },
+    answers: { [`https://registry.npmjs.org/${ENCODED}/latest`]: { version: '9.0.0' } },
   })
   assert.equal(rt.updateView().phase, 'updated')
   const view = await rt.updateCheck({ fresh: true })

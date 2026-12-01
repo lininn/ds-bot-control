@@ -25,6 +25,7 @@ export const TEXT = {
     // voice
     'voice.watchdog': '等太久了，要不要重试？',
     'voice.failed': 'DS Bot 没能启动',
+    'voice.stopped': '本机引擎停下了',
     'voice.viewFailed': '团队界面没有加载出来',
     // say
     'say.space': '{drive} 盘有点挤',
@@ -83,6 +84,7 @@ export const TEXT = {
     'reason.start.space': '磁盘空间不够。',
     'reason.start.files': '程序文件不完整，可能被杀毒软件拦掉了一部分。',
     'reason.start.engine': '本机引擎启动到一半停下了。',
+    'reason.start.stopped': '本机引擎在运行中意外停下了。',
     'reason.start.other': '出了点意外。',
     'reason.start.missing': '找不到放数据的文件夹，可能是移动硬盘没插上。',
     'card.failed.do.permission': '给这个文件夹写入权限后重试。',
@@ -213,6 +215,7 @@ export const TEXT = {
     // voice
     'voice.watchdog': 'This is taking too long. Try again?',
     'voice.failed': 'DS Bot couldn’t start',
+    'voice.stopped': 'The local engine stopped',
     'voice.viewFailed': 'The team view didn’t load',
     // say
     'say.space': 'Drive {drive} is a bit full',
@@ -271,6 +274,7 @@ export const TEXT = {
     'reason.start.space': 'Not enough disk space.',
     'reason.start.files': 'Program files are incomplete; antivirus software may have blocked some of them.',
     'reason.start.engine': 'The local engine stopped halfway through starting.',
+    'reason.start.stopped': 'The local engine stopped unexpectedly while running.',
     'reason.start.other': 'Something unexpected happened.',
     'reason.start.missing': 'The data folder can’t be found; the external drive may be unplugged.',
     'card.failed.do.permission': 'Allow writing to this folder and try again.',
@@ -400,6 +404,7 @@ export const TEXT = {
     // voice
     'voice.watchdog': '等太久了，要不要重試？',
     'voice.failed': 'DS Bot 沒能啟動',
+    'voice.stopped': '本機引擎停下了',
     'voice.viewFailed': '團隊介面沒有載入出來',
     // say
     'say.space': '{drive} 槽有點擠',
@@ -458,6 +463,7 @@ export const TEXT = {
     'reason.start.space': '磁碟空間不夠。',
     'reason.start.files': '程式檔案不完整，可能被防毒軟體攔掉了一部分。',
     'reason.start.engine': '本機引擎啟動到一半停下了。',
+    'reason.start.stopped': '本機引擎在執行中意外停下了。',
     'reason.start.other': '出了點意外。',
     'reason.start.missing': '找不到放資料的資料夾，可能是外接硬碟沒插上。',
     'card.failed.do.permission': '給這個資料夾寫入權限後重試。',
@@ -531,8 +537,8 @@ export const TEXT = {
     'dialog.pickCookies': '選擇 cookie 檔案',
     'dialog.saveAs': '儲存下載的檔案',
     'dialog.saveLog': '儲存日誌',
-    'dialog.installBusy': 'A running DS Bot is already installed at {target}. Quit it, then open this copy again.',
-    'dialog.installFailed': 'DS Bot could not be installed in your Applications folder: {message}\n\nThe app was not changed. Move it to Applications yourself, or open it from where it is.',
+    'dialog.installBusy': '「應用程式」裡已經有一個正在執行的 DS Bot（{target}）。請先結束它，再開啟這一份。',
+    'dialog.installFailed': '沒能把 DS Bot 安裝到「應用程式」：{message}\n\n應用程式沒有變更。你可以自行把它拖進「應用程式」，或在目前的下載位置直接開啟。',
     'picker.places': '位置',
     'picker.drives': '磁碟',
     'picker.home': '主資料夾',
@@ -587,6 +593,7 @@ export const TEXT = {
     // voice
     'voice.watchdog': '時間がかかっています。再試行しますか？',
     'voice.failed': 'DS Bot を起動できませんでした',
+    'voice.stopped': 'ローカルエンジンが停止しました',
     'voice.viewFailed': 'チーム画面を読み込めませんでした',
     // say
     'say.space': '{drive} ドライブの空きが少なめです',
@@ -645,6 +652,7 @@ export const TEXT = {
     'reason.start.space': 'ディスクの空き容量が足りません。',
     'reason.start.files': 'プログラムファイルが不完全です。セキュリティソフトにブロックされた可能性があります。',
     'reason.start.engine': 'ローカルエンジンが起動の途中で停止しました。',
+    'reason.start.stopped': 'ローカルエンジンが実行中に予期せず停止しました。',
     'reason.start.other': '予期しない問題が発生しました。',
     'reason.start.missing': 'データフォルダが見つかりません。外付けドライブが外れている可能性があります。',
     'card.failed.do.permission': 'このフォルダに書き込み権限を付与してから再試行してください。',
@@ -718,8 +726,8 @@ export const TEXT = {
     'dialog.pickCookies': 'Cookie ファイルを選択',
     'dialog.saveAs': 'ダウンロードしたファイルを保存',
     'dialog.saveLog': 'ログを保存',
-    'dialog.installBusy': 'A running DS Bot is already installed at {target}. Quit it, then open this copy again.',
-    'dialog.installFailed': 'DS Bot could not be installed in your Applications folder: {message}\n\nThe app was not changed. Move it to Applications yourself, or open it from where it is.',
+    'dialog.installBusy': '実行中の DS Bot がすでに {target} にインストールされています。終了してからこのコピーをもう一度開いてください。',
+    'dialog.installFailed': 'DS Bot をアプリケーションフォルダにインストールできませんでした: {message}\n\nアプリは変更されていません。自分でアプリケーションに移動するか、そのままの場所から開いてください。',
     'picker.places': '場所',
     'picker.drives': 'ドライブ',
     'picker.home': 'ホーム',
@@ -774,6 +782,7 @@ export const TEXT = {
     // voice
     'voice.watchdog': '시간이 너무 걸립니다. 다시 시도할까요?',
     'voice.failed': 'DS Bot을 시작하지 못했습니다',
+    'voice.stopped': '로컬 엔진이 멈췄습니다',
     'voice.viewFailed': '팀 화면을 불러오지 못했습니다',
     // say
     'say.space': '{drive} 드라이브 공간이 부족합니다',
@@ -832,6 +841,7 @@ export const TEXT = {
     'reason.start.space': '디스크 공간이 부족합니다.',
     'reason.start.files': '프로그램 파일이 불완전합니다. 백신 프로그램이 일부를 차단했을 수 있습니다.',
     'reason.start.engine': '로컬 엔진이 시작 도중 멈췄습니다.',
+    'reason.start.stopped': '로컬 엔진이 실행 중 예기치 않게 멈췄습니다.',
     'reason.start.other': '예기치 않은 문제가 발생했습니다.',
     'reason.start.missing': '데이터 폴더를 찾을 수 없습니다. 외장 드라이브가 분리되었을 수 있습니다.',
     'card.failed.do.permission': '이 폴더에 쓰기 권한을 부여한 뒤 다시 시도해 주세요.',
@@ -905,8 +915,8 @@ export const TEXT = {
     'dialog.pickCookies': '쿠키 파일 선택',
     'dialog.saveAs': '다운로드 파일 저장',
     'dialog.saveLog': '로그 저장',
-    'dialog.installBusy': 'A running DS Bot is already installed at {target}. Quit it, then open this copy again.',
-    'dialog.installFailed': 'DS Bot could not be installed in your Applications folder: {message}\n\nThe app was not changed. Move it to Applications yourself, or open it from where it is.',
+    'dialog.installBusy': '실행 중인 DS Bot이 이미 {target}에 설치되어 있습니다. 먼저 종료한 다음 이 복사본을 다시 여세요.',
+    'dialog.installFailed': 'DS Bot을 응용 프로그램 폴더에 설치하지 못했습니다: {message}\n\n앱은 변경되지 않았습니다. 직접 응용 프로그램 폴더로 옮기거나 현재 위치에서 실행하세요.',
     'picker.places': '위치',
     'picker.drives': '드라이브',
     'picker.home': '홈',
@@ -961,6 +971,7 @@ export const TEXT = {
     // voice
     'voice.watchdog': 'Esto está tardando mucho. ¿Reintentar?',
     'voice.failed': 'DS Bot no pudo iniciarse',
+    'voice.stopped': 'El motor local se detuvo',
     'voice.viewFailed': 'La vista del equipo no cargó',
     // say
     'say.space': 'La unidad {drive} está casi llena',
@@ -1019,6 +1030,7 @@ export const TEXT = {
     'reason.start.space': 'No hay suficiente espacio en disco.',
     'reason.start.files': 'Los archivos del programa están incompletos; puede que el antivirus haya bloqueado algunos.',
     'reason.start.engine': 'El motor local se detuvo a mitad del arranque.',
+    'reason.start.stopped': 'El motor local se detuvo de forma inesperada mientras se ejecutaba.',
     'reason.start.other': 'Ocurrió algo inesperado.',
     'reason.start.missing': 'No se encuentra la carpeta de datos; puede que el disco externo esté desconectado.',
     'card.failed.do.permission': 'Concede permiso de escritura a esta carpeta e inténtalo de nuevo.',
@@ -1092,8 +1104,8 @@ export const TEXT = {
     'dialog.pickCookies': 'Elige un archivo de cookies',
     'dialog.saveAs': 'Guardar la descarga',
     'dialog.saveLog': 'Guardar el registro',
-    'dialog.installBusy': 'A running DS Bot is already installed at {target}. Quit it, then open this copy again.',
-    'dialog.installFailed': 'DS Bot could not be installed in your Applications folder: {message}\n\nThe app was not changed. Move it to Applications yourself, or open it from where it is.',
+    'dialog.installBusy': 'Ya hay una copia de DS Bot ejecutándose en {target}. Ciérrala y vuelve a abrir esta copia.',
+    'dialog.installFailed': 'No se pudo instalar DS Bot en la carpeta Aplicaciones: {message}\n\nLa aplicación no se ha modificado. Muévela tú mismo a Aplicaciones o ábrela desde donde está.',
     'picker.places': 'Lugares',
     'picker.drives': 'Unidades',
     'picker.home': 'Inicio',
@@ -1148,6 +1160,7 @@ export const TEXT = {
     // voice
     'voice.watchdog': 'Cela prend trop de temps. Réessayer ?',
     'voice.failed': 'DS Bot n’a pas pu démarrer',
+    'voice.stopped': 'Le moteur local s’est arrêté',
     'voice.viewFailed': 'La vue d’équipe ne s’est pas chargée',
     // say
     'say.space': 'Le disque {drive} manque un peu d’espace',
@@ -1206,6 +1219,7 @@ export const TEXT = {
     'reason.start.space': 'Espace disque insuffisant.',
     'reason.start.files': 'Les fichiers du programme sont incomplets ; un antivirus en a peut-être bloqué certains.',
     'reason.start.engine': 'Le moteur local s’est arrêté à mi-chemin du démarrage.',
+    'reason.start.stopped': 'Le moteur local s’est arrêté de façon inattendue en cours d’exécution.',
     'reason.start.other': 'Une erreur inattendue s’est produite.',
     'reason.start.missing': 'Le dossier de données est introuvable ; le disque externe est peut-être débranché.',
     'card.failed.do.permission': 'Autorisez l’écriture dans ce dossier et réessayez.',
@@ -1279,8 +1293,8 @@ export const TEXT = {
     'dialog.pickCookies': 'Choisir un fichier de cookies',
     'dialog.saveAs': 'Enregistrer le téléchargement',
     'dialog.saveLog': 'Enregistrer le journal',
-    'dialog.installBusy': 'A running DS Bot is already installed at {target}. Quit it, then open this copy again.',
-    'dialog.installFailed': 'DS Bot could not be installed in your Applications folder: {message}\n\nThe app was not changed. Move it to Applications yourself, or open it from where it is.',
+    'dialog.installBusy': 'Une copie de DS Bot est déjà en cours d’exécution à {target}. Quittez-la puis rouvrez cette copie.',
+    'dialog.installFailed': 'DS Bot n’a pas pu être installé dans votre dossier Applications : {message}\n\nL’application n’a pas été modifiée. Déplacez-la vous-même dans Applications ou ouvrez-la depuis son emplacement actuel.',
     'picker.places': 'Emplacements',
     'picker.drives': 'Disques',
     'picker.home': 'Dossier personnel',
@@ -1335,6 +1349,7 @@ export const TEXT = {
     // voice
     'voice.watchdog': 'Das dauert ungewöhnlich lange. Erneut versuchen?',
     'voice.failed': 'DS Bot konnte nicht starten',
+    'voice.stopped': 'Die lokale Engine wurde angehalten',
     'voice.viewFailed': 'Die Team-Ansicht wurde nicht geladen',
     // say
     'say.space': 'Auf Laufwerk {drive} wird der Platz knapp',
@@ -1393,6 +1408,7 @@ export const TEXT = {
     'reason.start.space': 'Nicht genügend Speicherplatz.',
     'reason.start.files': 'Programmdateien sind unvollständig; möglicherweise hat ein Virenscanner Teile blockiert.',
     'reason.start.engine': 'Die lokale Engine hat beim Starten auf halbem Weg angehalten.',
+    'reason.start.stopped': 'Die lokale Engine wurde im laufenden Betrieb unerwartet angehalten.',
     'reason.start.other': 'Etwas Unerwartetes ist passiert.',
     'reason.start.missing': 'Der Datenordner wurde nicht gefunden; vielleicht ist die externe Festplatte nicht angeschlossen.',
     'card.failed.do.permission': 'Gib diesem Ordner Schreibrechte und versuche es erneut.',
@@ -1466,8 +1482,8 @@ export const TEXT = {
     'dialog.pickCookies': 'Cookie-Datei wählen',
     'dialog.saveAs': 'Download speichern',
     'dialog.saveLog': 'Protokoll speichern',
-    'dialog.installBusy': 'A running DS Bot is already installed at {target}. Quit it, then open this copy again.',
-    'dialog.installFailed': 'DS Bot could not be installed in your Applications folder: {message}\n\nThe app was not changed. Move it to Applications yourself, or open it from where it is.',
+    'dialog.installBusy': 'Eine laufende Version von DS Bot ist bereits unter {target} installiert. Beende sie und öffne diese Kopie erneut.',
+    'dialog.installFailed': 'DS Bot konnte nicht im Programme-Ordner installiert werden: {message}\n\nDie App wurde nicht verändert. Verschiebe sie selbst in Programme oder öffne sie vom aktuellen Speicherort.',
     'picker.places': 'Orte',
     'picker.drives': 'Laufwerke',
     'picker.home': 'Benutzerordner',
