@@ -1061,3 +1061,105 @@ test('run cancel, deliverables file download authorization, and global SSE strea
   assert.ok(firstChunk.includes('event: hello'))
   controller.abort()
 })
+
+test('external API task mode forwards uploaded image and file attachments', async t => {
+  const h = createHarness()
+  t.after(h.stop)
+  const workspace = { id: 'task-workspace', path: join(h.home, 'work') }
+  Object.assign(h.ctx.workspaceRegistry, {
+    get: () => workspace,
+    resolveByPath: async () => workspace,
+    create: async () => workspace,
+    archiveSession: async () => {},
+  })
+  let taskSeq = 0
+  h.ctx.sessionController.create = async () => {
+    const sessionId = `task-session-${++taskSeq}`
+    h.ensureSession(sessionId)
+    return { sessionId }
+  }
+  h.ctx.sessionTitle = { rename: async () => {} }
+  await h.rt.load()
+  const view = await h.rt.apiEndpoint('api-set', { enabled: true, port: 0 })
+  const { token } = await h.rt.apiEndpoint('api-token-create', {
+    name: 'TaskAttach',
+    scopes: ['read', 'message'],
+    targetScope: 'selected',
+    botIds: ['b1'],
+  })
+  const authHeader = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
+
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+    'base64',
+  )
+  const imgUpload = await fetch(`${view.baseUrl}/v1/uploads`, {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({ name: 'feishu-1.png', mime: 'image/png', data: pngBytes.toString('base64') }),
+  })
+  assert.equal(imgUpload.status, 201)
+  const { uploadId: imgId } = await imgUpload.json()
+
+  const fileUpload = await fetch(`${view.baseUrl}/v1/uploads`, {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({ name: 'trace.txt', mime: 'text/plain', data: Buffer.from('trace=abc123').toString('base64') }),
+  })
+  assert.equal(fileUpload.status, 201)
+  const { uploadId: fileId } = await fileUpload.json()
+
+  const sendRes = await fetch(`${view.baseUrl}/v1/bots/b1/messages`, {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({
+      mode: 'task',
+      title: '截图排查',
+      text: '请读取截图并结合附件分析',
+      attachments: [imgId, fileId],
+      wait: 5,
+    }),
+  })
+  const run = await sendRes.json()
+  assert.equal(sendRes.status, 200, JSON.stringify(run))
+  assert.equal(run.mode, 'task')
+  assert.equal(run.status, 'completed')
+
+  const taskAgent = h.agents.get(run.sessionId)
+  assert.ok(taskAgent, 'task session agent should exist')
+  assert.equal(taskAgent.followups.length, 1)
+  const blocks = taskAgent.followups[0].content
+  const imageBlocks = blocks.filter(b => b.type === 'image')
+  const fileBlocks = blocks.filter(b => b.type === 'file')
+  assert.equal(imageBlocks.length, 1, 'task delivery should include uploaded image block')
+  assert.equal(fileBlocks.length, 1, 'task delivery should include uploaded file block')
+  assert.equal(imageBlocks[0].attachment.mediaType, 'image/png')
+  assert.equal(fileBlocks[0].attachment.name, 'trace.txt')
+  const storedImage = await h.ctx.get('attachments').readImage(imageBlocks[0].attachment)
+  assert.deepEqual(Buffer.from(storedImage.data), pngBytes)
+
+  // Image-only task (empty text) should also succeed and deliver the image.
+  const imgOnlyUpload = await fetch(`${view.baseUrl}/v1/uploads`, {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({ name: 'only.png', mime: 'image/png', data: pngBytes.toString('base64') }),
+  })
+  assert.equal(imgOnlyUpload.status, 201)
+  const { uploadId: imgOnlyId } = await imgOnlyUpload.json()
+  const imgOnlyRes = await fetch(`${view.baseUrl}/v1/bots/b1/messages`, {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({
+      mode: 'task',
+      title: '纯图任务',
+      text: '',
+      attachments: [imgOnlyId],
+      wait: 5,
+    }),
+  })
+  assert.equal(imgOnlyRes.status, 200)
+  const imgOnlyRun = await imgOnlyRes.json()
+  assert.equal(imgOnlyRun.status, 'completed')
+  const imgOnlyAgent = h.agents.get(imgOnlyRun.sessionId)
+  assert.equal(imgOnlyAgent.followups[0].content.filter(b => b.type === 'image').length, 1)
+})

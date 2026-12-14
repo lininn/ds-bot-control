@@ -5,6 +5,14 @@ All notable changes to DS Bot are listed here. The format follows [Keep a Change
 ## [Unreleased]
 
 
+## [0.6.1] - 2026-12-14
+
+### Fixed
+
+- **External API task-mode attachments**: `POST /v1/bots/:id/messages` with `mode: "task"` now persists and forwards uploaded image and file attachments into the background task session instead of dropping them.
+
+
+
 ## [0.6.0] - 2026-11-30
 
 ### Added

@@ -1121,7 +1121,7 @@ export function install(rt) {
   }
 
   // Starts a background task for a Bot from either its foreground own chat or a group member Session.
-  async function startTask(fromSessionId, { title, brief, workdir }, exec, options = {}) {
+  async function startTask(fromSessionId, { title, brief, workdir, images = [], files = [] }, exec, options = {}) {
     const api = options.api === true
     if (rt.taskOwners?.has(fromSessionId)) {
       throw Object.assign(new Error('Background tasks cannot start nested background tasks. Finish this task and report back to your chat instead.'), { code: 'bot/invalid' })
@@ -1133,11 +1133,14 @@ export function install(rt) {
     if (bot === undefined || (groupOwner !== undefined && (room === undefined || !room.members.includes(bot.id)))) {
       throw Object.assign(new Error('Only a Bot\'s own chat or a group chat member can start background tasks.'), { code: 'bot/invalid' })
     }
+    const taskImages = Array.isArray(images) ? images.filter(Boolean) : []
+    const taskFiles = Array.isArray(files) ? files.filter(Boolean) : []
     const name = oneLine(title, TITLE_MAX)
-    const detail = String(brief ?? '').trim()
-    if (name === '' || detail === '') {
+    const rawDetail = String(brief ?? '').trim()
+    if (name === '' || (rawDetail === '' && taskImages.length === 0 && taskFiles.length === 0)) {
       throw Object.assign(new Error('A task needs both a title and a brief.'), { code: 'bot/invalid' })
     }
+    const detail = rawDetail || '(See attached files.)'
 
     let resolvedDir
     if (workdir !== undefined && String(workdir).trim() !== '') {
@@ -1273,6 +1276,8 @@ export function install(rt) {
         sessionId,
         logicalAddress: taskAddress(id),
         text: prompt,
+        ...(taskImages.length > 0 ? { images: taskImages } : {}),
+        ...(taskFiles.length > 0 ? { files: taskFiles } : {}),
         role: 'task',
         note: `"${name}" (${id})`,
         taskId: id,

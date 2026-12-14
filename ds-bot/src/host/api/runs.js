@@ -1506,7 +1506,39 @@ export function createRunCoordinator(rt, auth) {
       if (cleanMode === 'task') {
         const fromSessionId = rt.chatOf(bot.id)
         const taskTitle = String(title ?? '').trim() || cleanText.replace(/\s+/g, ' ').slice(0, 60) || 'API task'
-        const started = await rt.startTask(fromSessionId, { title: taskTitle, brief: cleanText }, undefined, { api: true, apiRunId: runId })
+        const taskImages = []
+        const taskFiles = []
+        const extraNotes = []
+        const attachmentSvc = ctx.get?.('attachments')
+        for (const att of attachments) {
+          const block = att?.block
+          if (!block) continue
+          if (block.type === 'image') {
+            if (block.attachment) {
+              taskImages.push(block.attachment)
+            } else if (typeof block.data === 'string' && typeof attachmentSvc?.saveImage === 'function') {
+              const saved = await attachmentSvc.saveImage({
+                mediaType: block.mediaType,
+                data: Buffer.from(block.data, 'base64'),
+                name: att.name,
+              })
+              taskImages.push(saved)
+            } else {
+              extraNotes.push(`[Attached image: ${att.name ?? 'image'}]`)
+            }
+          } else if (block.type === 'file' && block.attachment) {
+            taskFiles.push(block.attachment)
+          } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '') {
+            extraNotes.push(block.text.trim())
+          }
+        }
+        const taskBrief = [cleanText, ...extraNotes].filter(Boolean).join('\n\n')
+        const started = await rt.startTask(
+          fromSessionId,
+          { title: taskTitle, brief: taskBrief, images: taskImages, files: taskFiles },
+          undefined,
+          { api: true, apiRunId: runId },
+        )
         record.taskId = started.id
         record.sessionId = started.sessionId
         record.partId = started.sessionId

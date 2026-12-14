@@ -73715,6 +73715,17 @@ function SettingsDialog({ page, id, roster, actions, useUpdate, leaving = false,
 // src/shared/release-notes-generated.js
 var RELEASE_NOTES = [
   {
+    "version": "0.6.1",
+    "date": "2026-12-14",
+    "notes": {
+      "en": {
+        "items": [
+          'External API task-mode attachments: POST /v1/bots/:id/messages with mode: "task" now persists and forwards uploaded image and file attachments into the background task session instead of dropping them.'
+        ]
+      }
+    }
+  },
+  {
     "version": "0.6.0",
     "date": "2026-11-30",
     "notes": {
