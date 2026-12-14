@@ -782,6 +782,8 @@ export interface HostRuntime {
   indexAgents: any
   /** @owner src/host/session-recovery.js */
   inspectCorruptSession: any
+  /** @owner src/host/schedules.js */
+  inScheduledCheck: any
   /** @owner src/host/session-pool.js */
   inspectSession: any
   /** @owner index.js */
@@ -818,6 +820,8 @@ export interface HostRuntime {
   isDurableProofStillValid: any
   /** @owner src/host/folders.js */
   isFolder: any
+  /** @owner src/host/permissions.js */
+  isFullAccessSession: any
   /** @owner src/host/parts.js */
   isGroupNewPartActive: any
   /** @owner src/host/bot-tasks.js */
