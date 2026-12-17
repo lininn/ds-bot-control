@@ -62,7 +62,7 @@ before(async () => {
           format: 'module',
           shortCircuit: true,
           source: `
-            export const Linking = { openURL: async () => {} }
+            export const Linking = { openURL: async (url) => globalThis.__rnReleaseNotesOpenUrl?.(url) }
             export const Modal = ({ children, visible }) => (visible ? children : null)
             export const Pressable = ({ children, ...props }) => ({ type: 'Pressable', props, children })
             export const ScrollView = ({ children, ...props }) => ({ type: 'ScrollView', props, children })
@@ -90,10 +90,10 @@ before(async () => {
           format: 'module',
           shortCircuit: true,
           source: `
-            export const radius = { dialog: 16, pill: 999 }
+            export const radius = { tag: 4, card: 12, dialog: 16, pill: 999 }
             export const shadow = () => ({})
             export const type = { headerTitle: {}, caption: {}, small: {} }
-            export const useTheme = () => ({ dark: false, p: { main: '#fff', line: '#eee', line2: '#ddd', ink: '#111', ink2: '#444', ink3: '#888', hover: '#f5f5f5', accent: '#06f', accentInk: '#fff' } })
+            export const useTheme = () => ({ dark: false, p: { main: '#fff', sidebar: '#fafafa', line: '#eee', line2: '#ddd', ink: '#111', ink2: '#444', ink3: '#888', hover: '#f5f5f5', accent: '#06f', accentInk: '#fff', tagBg: '#eee', tagInk: '#333', danger: '#e02135' } })
           `,
         }
       }
@@ -257,6 +257,42 @@ test('ReleaseNotesModal renders only current version, never earlier versions, an
   assert.match(missingText, /No release notes for this version yet\./)
   assert.doesNotMatch(missingText, /\bten\b|\bnine\b|2026-11-22/)
   assert.match(missingText, /Full changelog/)
+
+
+  mod.closeMobileReleaseNotes()
+})
+
+test('mobile release notes fall back to base version for Alpha prereleases and avoid re-popping consecutive alphas', async () => {
+  const storage = memoryStorage({ [mod.RELEASE_NOTES_SEEN_KEY]: '0.3.9' })
+  const firstAlpha = await mod.checkMobileReleaseNotes({
+    currentVersion: '0.3.10-alpha.2',
+    hadExistingIdentity: true,
+    storage,
+    releases: SAMPLE_RELEASES,
+  })
+  assert.equal(firstAlpha.show, true)
+  assert.equal(firstAlpha.current, '0.3.10-alpha.2')
+  assert.deepEqual(firstAlpha.versions, ['0.3.10-alpha.2'])
+  assert.equal(storage.map.get(mod.RELEASE_NOTES_SEEN_KEY), '0.3.10-alpha.2')
+
+  const nextAlpha = await mod.checkMobileReleaseNotes({
+    currentVersion: '0.3.10-alpha.3',
+    hadExistingIdentity: true,
+    storage,
+    releases: SAMPLE_RELEASES,
+  })
+  assert.equal(nextAlpha.show, false)
+  assert.deepEqual(nextAlpha.versions, [])
+  assert.equal(storage.map.get(mod.RELEASE_NOTES_SEEN_KEY), '0.3.10-alpha.3')
+
+  const stablePromotion = await mod.checkMobileReleaseNotes({
+    currentVersion: '0.3.10',
+    hadExistingIdentity: true,
+    storage,
+    releases: SAMPLE_RELEASES,
+  })
+  assert.equal(stablePromotion.show, true)
+  assert.deepEqual(stablePromotion.versions, ['0.3.10'])
 
   mod.closeMobileReleaseNotes()
 })

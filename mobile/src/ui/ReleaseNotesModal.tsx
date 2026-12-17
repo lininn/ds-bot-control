@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import {
   cleanSemver,
@@ -7,11 +7,11 @@ import {
   selectReleaseNotes,
 } from '../../../ds-bot/src/shared/release-notes.js'
 import { currentAppVersion } from '../team/app-version.ts'
-import { closeMobileReleaseNotes, useMobileReleaseNotes, type MobileReleaseNotesEntry } from '../team/release-notes.ts'
+import { closeMobileReleaseNotes, useMobileReleaseNotes, type MobileReleaseNotesEntry, } from '../team/release-notes.ts'
 import { getLang, t } from './i18n.ts'
 import { radius, shadow, type, useTheme } from './tokens.ts'
 
-const RELEASES_URL = 'https://github.com/Fei-Craft/DS-Bot/releases'
+const RELEASES_URL = 'https://github.com/lininn/ds-bot-control/releases'
 
 function activeLocale(): string {
   const pref = getLang()
@@ -36,10 +36,26 @@ export function ReleaseNotesModal({
   const current = cleanSemver(modal.current ?? currentAppVersion())
   const ownsModal = host === 'all' || modal.mode === host
 
+  const [linkError, setLinkError] = useState('')
+  useEffect(() => {
+    setLinkError('')
+  }, [modal.open, current])
+
   // Clear a manual modal if its hosting screen unmounts while open (e.g. closing the Settings sheet).
   useEffect(() => () => {
     if (host === 'manual') closeMobileReleaseNotes('manual')
   }, [host])
+
+  const openExternal = (url: string) => {
+    setLinkError('')
+    try {
+      void Promise.resolve(Linking.openURL(url)).catch(() => {
+        setLinkError(t('Could not open this link.'))
+      })
+    } catch {
+      setLinkError(t('Could not open this link.'))
+    }
+  }
 
   const entry = useMemo(
     () => (current ? (getReleaseEntry(current, releases) as MobileReleaseNotesEntry | null) : null),
@@ -56,7 +72,6 @@ export function ReleaseNotesModal({
     ? t("What's new in v{version}", { version: current })
     : t('Release notes')
   const subtitle = entry?.date || ''
-
   return (
     <Modal
       visible={modal.open}
@@ -102,10 +117,11 @@ export function ReleaseNotesModal({
             ) : (
               <Text style={[type.small, { color: p.ink2 }]}>{t('No release notes for this version yet.')}</Text>
             )}
+            {linkError ? <Text style={[type.caption, { color: p.danger }]}>{linkError}</Text> : null}
           </ScrollView>
 
           <View style={[styles.footer, { borderTopColor: p.line }]}>
-            <Pressable onPress={() => void Linking.openURL(RELEASES_URL)} style={styles.linkBtn}>
+            <Pressable accessibilityRole="link" onPress={() => openExternal(RELEASES_URL)} style={styles.linkBtn}>
               <Text style={[type.caption, { color: p.ink2 }]}>{t('Full changelog')}</Text>
             </Pressable>
             <Pressable

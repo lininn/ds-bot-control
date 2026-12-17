@@ -17,8 +17,13 @@ const webResolved = new Map([
   ['@xterm/xterm', fileURLToPath(import.meta.resolve('@xterm/xterm'))],
   ['@xterm/xterm/css/xterm.css', fileURLToPath(import.meta.resolve('@xterm/xterm/css/xterm.css'))],
   ['qrcode-generator', fileURLToPath(import.meta.resolve('qrcode-generator'))],
-  ['deep-view/react', fileURLToPath(import.meta.resolve('deep-view/react'))],
-  ['deep-view/core', fileURLToPath(import.meta.resolve('deep-view/core'))],
+  ['@dagrejs/dagre', fileURLToPath(import.meta.resolve('@dagrejs/dagre'))],
+  ['jsonrepair', fileURLToPath(import.meta.resolve('jsonrepair'))],
+  ['@xyflow/react', fileURLToPath(import.meta.resolve('@xyflow/react'))],
+  ['mafs', fileURLToPath(import.meta.resolve('mafs'))],
+  ['maplibre-gl', fileURLToPath(import.meta.resolve('maplibre-gl'))],
+  ['@lininn/ds-bot/deep-view/fence-languages', fileURLToPath(new URL('../ds-bot/src/deep-view/fence-languages.js', import.meta.url))],
+  ['@lininn/ds-bot/deep-view/react', fileURLToPath(new URL('../ds-bot/src/deep-view/react.js', import.meta.url))],
 ])
 
 const ownPrimitives = {
@@ -39,7 +44,7 @@ const ownPrimitives = {
 }
 
 // The relay serves the build from a versioned subdirectory (/web-dist/<version>/), so asset
-// paths stay relative. React and deep-view are deduped because the reused client modules live
+// paths stay relative. React and the deep-view runtime deps are deduped because the reused client modules live
 // outside web/: they import these packages, but their own folders have no node_modules in a CI
 // checkout that installed only web/, so the copies installed here are the ones to resolve.
 export default defineConfig({
@@ -49,7 +54,7 @@ export default defineConfig({
     alias: {
       '@xterm/xterm/css/xterm.css': fileURLToPath(import.meta.resolve('@xterm/xterm/css/xterm.css')),
     },
-    dedupe: ['deep-view', 'qrcode-generator', 'react', 'react-dom', 'react-markdown', 'remark-gfm', 'remark-math'],
+    dedupe: ['@dagrejs/dagre', '@xyflow/react', 'jsonrepair', 'mafs', 'maplibre-gl', 'qrcode-generator', 'react', 'react-dom', 'react-markdown', 'remark-gfm', 'remark-math'],
   },
   // The reused sources are in ../app and ../ds-bot; the dev server must read them.
   server: { fs: { allow: ['..'] } },

@@ -198,10 +198,10 @@ jobs:
             app_update=false
             mobile_ios=false
             mobile_android=false
-            if has '^(app/(package\.json|package-lock\.json|electron-builder\.yml|\.npmrc|build/|engine/|assets/|scripts/((before-pack|check-lifecycle|check-packed|check-update|dist|prepare-runtime|seed-electron-checksums)\.|primary-runtime\.lock\.json$)|src/(update|mac-updater\.mjs))|ds-bot/(package\.json|package-lock\.json|cordis\.patch\.yml|office\.js|src/office/|src/host/computer/))'; then
+            if has '^(app/(package\.json|package-lock\.json|electron-builder\.yml|\.npmrc|build/|engine/|assets/|scripts/((after-pack|before-pack|check-lifecycle|check-packed|check-update|dist|macho-uuid|prepare-runtime|seed-electron-checksums)\.|primary-runtime\.lock\.json$)|src/(update|mac-updater\.mjs))|ds-bot/(package\.json|package-lock\.json|cordis\.patch\.yml|office\.js|src/office/|src/host/computer/))'; then
               app_package_full=true
             fi
-            if has '^app/(package\.json|package-lock\.json|electron-builder\.yml|build/|scripts/(before-pack|check-update|dist)\.|src/(update|mac-updater\.mjs))'; then
+            if has '^app/(package\.json|package-lock\.json|electron-builder\.yml|build/|scripts/(after-pack|before-pack|check-update|dist|macho-uuid)\.|src/(update|mac-updater\.mjs))'; then
               app_update=true
             fi
             if has '^(mobile/(app\.json|app\.config\.js|package\.json|package-lock\.json|plugins/|ios/|assets/|eas\.json)|ds-bot/package\.json$)'; then
@@ -444,6 +444,8 @@ jobs:
           # Packaging downloads/reuses Electron via @electron/get after seed-electron-checksums.mjs
           # under dist.mjs retries, avoiding an unused binary download during npm ci.
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Build desktop UI bundle (Windows)
+        run: npm run build
       - name: Run desktop app unit tests (Windows)
         run: npm test
       - run: node scripts/seed-electron-checksums.mjs
@@ -601,6 +603,9 @@ jobs:
           # Packaging downloads/reuses Electron via @electron/get after seed-electron-checksums.mjs
           # under dist.mjs retries, avoiding an unused binary download during npm ci.
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Build desktop UI bundle (macOS)
+        if: matrix.arch == 'arm64'
+        run: npm run build
       - name: Run desktop app unit tests (macOS)
         if: matrix.arch == 'arm64'
         run: npm test

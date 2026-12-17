@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { createContext, runInContext, runInNewContext } from 'node:vm'
+import { build } from 'esbuild'
+import { createElement as h } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterPack } from '../scripts/after-pack.mjs'
+import { collectMacAppExecutables, deriveMachOUuid, formatUuid, LC_UUID, readMachOUuids } from '../scripts/macho-uuid.mjs'
+import { APP_ID } from '../src/legacy.mjs'
 
 const source = readFileSync(new URL('../scripts/check-packed.mjs', import.meta.url), 'utf8')
 const chatSource = source.slice(source.indexOf('async function chat(cdp)'), source.indexOf('async function checkComputerHelper('))
@@ -177,4 +187,178 @@ test('macOS check and dev Electron scripts pass mockKeychainArgs and verify runt
   const lifecycleMain = readFileSync(new URL('./electron/lifecycle-main.mjs', import.meta.url), 'utf8')
   assert.match(lifecycleMain, /appendSwitch\('use-mock-keychain'\)/u)
   assert.match(lifecycleMain, /hasSwitch\('use-mock-keychain'\)/u)
+})
+
+function buildSyntheticMachOArm64(uuidHex = '4C4C44AF55553144A1E77E571B4F50E9') {
+  const header = Buffer.alloc(32)
+  header.writeUInt32BE(0xcffaedfe, 0) // MH_MAGIC_64 LE
+  header.writeUInt32LE(0x0100000c, 4) // CPU_TYPE_ARM64
+  header.writeUInt32LE(0x00000000, 8) // CPU_SUBTYPE_ALL
+  header.writeUInt32LE(0x2, 12) // MH_EXECUTE
+  header.writeUInt32LE(1, 16) // ncmds
+  header.writeUInt32LE(24, 20) // sizeofcmds
+  const cmd = Buffer.alloc(24)
+  cmd.writeUInt32LE(LC_UUID, 0)
+  cmd.writeUInt32LE(24, 4)
+  Buffer.from(uuidHex, 'hex').copy(cmd, 8)
+  return Buffer.concat([header, cmd, Buffer.from('CODE')])
+}
+
+test('verifyMacMachOUuids reuses collectMacAppExecutables and verifies main + all expected Helpers', async (t) => {
+  assert.match(source, /collectMacAppExecutables\(/u)
+  const fnSource = source.slice(
+    source.indexOf('const EXPECTED_MAC_HELPER_SUFFIXES'),
+    source.indexOf('\nconst root ='),
+  )
+  const verifyMacMachOUuids = runInNewContext(fnSource + '\nverifyMacMachOUuids', {
+    APP_ID,
+    basename,
+    resolve,
+    readFileSync,
+    collectMacAppExecutables,
+    deriveMachOUuid,
+    formatUuid,
+    readMachOUuids,
+  })
+
+  const work = mkdtempSync(join(tmpdir(), 'dsb-check-packed-uuid-'))
+  t.after(() => rmSync(work, { recursive: true, force: true }))
+
+  const appPath = join(work, 'DS Bot.app')
+  const mainExe = join(appPath, 'Contents', 'MacOS', 'DS Bot')
+  const helperNames = ['DS Bot Helper', 'DS Bot Helper (GPU)', 'DS Bot Helper (Plugin)', 'DS Bot Helper (Renderer)']
+  mkdirSync(join(appPath, 'Contents', 'MacOS'), { recursive: true })
+  writeFileSync(mainExe, buildSyntheticMachOArm64())
+  for (const name of helperNames) {
+    const dir = join(appPath, 'Contents', 'Frameworks', `${name}.app`, 'Contents', 'MacOS')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, name), buildSyntheticMachOArm64())
+  }
+
+  // Fails when unpatched (stock Electron UUID on main/helpers).
+  assert.throws(() => verifyMacMachOUuids(mainExe), /LC_UUID is/u)
+
+  // Patch main + all Helpers via afterPack -> verification passes across all 5 executables.
+  await afterPack({
+    electronPlatformName: 'darwin',
+    appOutDir: work,
+    packager: { appInfo: { id: APP_ID, productFilename: 'DS Bot', version: '0.4.2' } },
+  }, { info() {} })
+  const verified = verifyMacMachOUuids(mainExe)
+  assert.equal(verified.length, 5)
+
+  // Fails if a Helper is reverted to an unpatched UUID even when main is valid.
+  const gpuHelper = join(appPath, 'Contents', 'Frameworks', 'DS Bot Helper (GPU).app', 'Contents', 'MacOS', 'DS Bot Helper (GPU)')
+  const savedGpu = readFileSync(gpuHelper)
+  writeFileSync(gpuHelper, buildSyntheticMachOArm64())
+  assert.throws(() => verifyMacMachOUuids(mainExe), /DS Bot Helper \(GPU\).*LC_UUID is/u)
+  writeFileSync(gpuHelper, savedGpu)
+
+  // Fails if an expected Helper bundle is missing.
+  rmSync(join(appPath, 'Contents', 'Frameworks', 'DS Bot Helper (Renderer).app'), { recursive: true, force: true })
+  assert.throws(() => verifyMacMachOUuids(mainExe), /missing expected macOS executables.*DS Bot Helper \(Renderer\)/u)
+})
+
+// #3130: a rule that only matches a lazily mounted view cannot be judged on the team first
+// screen. It says so in a comment; the marker keeps that rule out of the browser check while
+// ordinary comments in a rule body stay harmless.
+test('frameRules keeps marked rules out of the page check and leaves ordinary comments alone', async (t) => {
+  const fnSource = source.slice(
+    source.indexOf('const FRAME_SKIP_MARKER'),
+    source.indexOf('\nasync function chat(cdp)'),
+  )
+  const dir = mkdtempSync(join(tmpdir(), 'dsb-check-packed-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
+  mkdirSync(join(dir, 'src'), { recursive: true })
+  writeFileSync(join(dir, 'src', 'frame.css'), [
+    '/* an ordinary comment above a rule */',
+    '.plain, .also-plain { color: red; }',
+    '.body-comment { /* an ordinary comment inside a body */ color: blue; }',
+    '/* check-packed: skip-frame-check — needs another view */',
+    '.lazy-only { color: green; }',
+    'html:not([data-fullscreen]) .stripped::before { color: pink; }',
+    'body { margin: 0; }',
+  ].join('\n'))
+  const frameRules = runInNewContext(fnSource + '\nframeRules', {
+    readFileSync,
+    join: (...parts) => join(dir, ...parts.slice(1)),
+    root: dir,
+  })
+  const { rules, skipped } = frameRules('frame.css')
+  // The values come from another realm, so compare them as plain data.
+  const plain = value => JSON.parse(JSON.stringify(value))
+  assert.deepEqual(plain(rules), [['.plain', '.also-plain'], ['.body-comment'], ['.stripped']], 'the comment inside a body does not skip the next rule')
+  assert.deepEqual(plain(skipped), [['.lazy-only']], 'the marked rule is reported apart, not checked')
+})
+
+test('check-packed model-choice selector matches real DeepView ModelChoiceTail options and excludes setup/manage actions', async () => {
+  assert.doesNotMatch(source, /\.bt-model-chip/, 'legacy pre-DeepView .bt-model-chip selector must not survive in check-packed.mjs')
+  assert.match(source, /querySelector\('\.bt-model-choice \.bt-q-opt\[aria-label\]'\)/)
+  assert.match(source, /querySelector\('\.bt-model-choice \.bt-q-opt\[aria-label\]:not\(:disabled\)'\)/)
+
+  // Bundle ModelChoiceTail with app's single React instance so this contract test works both
+  // locally and in standalone Desktop app profile CI (where ds-bot/node_modules is absent).
+  const appDir = fileURLToPath(new URL('..', import.meta.url))
+  const { outputFiles } = await build({
+    entryPoints: [fileURLToPath(new URL('../../ds-bot/src/client/model-menu.js', import.meta.url))],
+    bundle: true,
+    format: 'cjs',
+    platform: 'browser',
+    write: false,
+    logLevel: 'silent',
+    nodePaths: [join(appDir, 'node_modules')],
+    external: ['react', 'react-dom'],
+  })
+  const appRequire = createRequire(import.meta.url)
+  const mod = { exports: {} }
+  runInNewContext(outputFiles[0].text, {
+    module: mod,
+    exports: mod.exports,
+    require: appRequire,
+    window: { addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) },
+    document: { addEventListener() {}, removeEventListener() {}, body: null },
+    globalThis,
+    URL,
+    console,
+    setTimeout,
+    clearTimeout,
+  })
+  const { ModelChoiceTail } = mod.exports
+
+  const renderDock = models => renderToStaticMarkup(h(ModelChoiceTail, {
+    ctx: {
+      sessionId: 'chief',
+      actions: {
+        updateBot: async () => {},
+        openModels: () => {},
+        canSignIn: () => true,
+        signIn: () => {},
+      },
+      use: {
+        roster: sel => sel({
+          ready: true,
+          defaultModel: 'mock/test-model',
+          byId: { chief: { id: 'chief', name: 'Chief', sessionId: 'chief', model: '' } },
+          models,
+        }),
+      },
+    },
+  }))
+
+  const withModels = renderDock([
+    { ref: 'mock/test-model', name: 'Test Model', provider: 'mock', providerName: 'Mock Provider', needsKey: false },
+  ])
+  assert.match(withModels, /<section[^>]*class="[^"]*\bbt-model-choice\b[^"]*"/)
+  assert.match(withModels, /<button[^>]*class="[^"]*\bbt-q-opt\b[^"]*"[^>]*aria-label="Test Model · Mock Provider"/)
+  const manageBtn = withModels.match(/<button[^>]*bt-model-manage-opt[^>]*>/)?.[0] ?? ''
+  assert.notEqual(manageBtn, '', 'Manage models button is rendered')
+  assert.doesNotMatch(manageBtn, /\baria-label=/, 'Manage models trailing row must not match the model-option selector')
+
+  const setupOnly = renderDock([])
+  assert.match(setupOnly, /<section[^>]*class="[^"]*\bbt-model-choice\b[^"]*"/)
+  const setupBtns = setupOnly.match(/<button[^>]*class="[^"]*\bbt-q-opt\b[^"]*"[^>]*>/g) ?? []
+  assert.ok(setupBtns.length > 0, 'setup choices render as .bt-q-opt buttons when catalog is empty')
+  for (const btn of setupBtns) {
+    assert.doesNotMatch(btn, /\baria-label=/, 'setup choice buttons must not match [aria-label] model selector')
+  }
 })

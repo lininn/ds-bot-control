@@ -7,7 +7,6 @@ import { AGENT_CARDS_CSS } from '../../ds-bot/src/client/agent-cards.js'
 import { AGENT_PRESET_CSS } from '../../ds-bot/src/client/agent-preset-menu.js'
 import { AVATAR_LIBRARY_CSS } from '../../ds-bot/src/client/avatar-library.js'
 import { BOT_SETTINGS_CSS } from '../../ds-bot/src/client/bot-settings.js'
-import { TASKS_CSS } from '../../ds-bot/src/client/bot-tasks.js'
 import { BROWSER_CSS } from '../../ds-bot/src/client/browser-pane.js'
 import { CHANGES_CSS } from '../../ds-bot/src/client/changes-card.js'
 import { COMPUTER_CSS } from '../../ds-bot/src/client/computer.js'
@@ -61,7 +60,7 @@ for (const [tag, text] of [
   ['conversation', CONVERSATION_CSS + PASTE_CSS + OPENING_CSS + USER_MESSAGE_CSS + WIDGET_CSS + CHANGES_CSS + HANDOFF_CSS + TURN_ERROR_CSS + QUEUE_CSS + ANNOTATION_CSS],
   ['secrets', SECRET_CSS], ['connectors', CONNECTOR_CSS],
   ['models', MODEL_CSS + FOLDER_CSS + PERMISSION_CSS + BOT_SETTINGS_CSS + AGENT_CARDS_CSS + AGENT_PRESET_CSS + AVATAR_LIBRARY_CSS + GROUP_SETTINGS_CSS],
-  ['panel', BROWSER_CSS + COMPUTER_CSS + SIDE_CSS + GOAL_CSS + TASK_CSS + TASKS_CSS + LEARNING_CSS],
+  ['panel', BROWSER_CSS + COMPUTER_CSS + SIDE_CSS + GOAL_CSS + TASK_CSS + LEARNING_CSS],
   ['schedules', SCHEDULE_CSS],
   ['feedback', FEEDBACK_CSS], ['privacy', PRIVACY_CSS], ['members', MEMBER_CSS],
 ]) installStyles(text, tag)

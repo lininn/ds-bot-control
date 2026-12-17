@@ -13,7 +13,37 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
 import { hostExecutable } from '../src/host-process.mjs'
-import { mockKeychainArgs } from '../src/legacy.mjs'
+import { APP_ID, mockKeychainArgs } from '../src/legacy.mjs'
+import { collectMacAppExecutables, deriveMachOUuid, formatUuid, readMachOUuids } from './macho-uuid.mjs'
+
+const EXPECTED_MAC_HELPER_SUFFIXES = [' Helper', ' Helper (GPU)', ' Helper (Plugin)', ' Helper (Renderer)']
+
+function verifyMacMachOUuids(executablePath) {
+  const productFilename = basename(executablePath)
+  const appPath = resolve(executablePath, '..', '..', '..')
+  const targets = collectMacAppExecutables(appPath, productFilename)
+  const foundIds = new Set(targets.map(target => target.binaryId))
+  const expectedIds = [
+    `Contents/MacOS/${productFilename}`,
+    ...EXPECTED_MAC_HELPER_SUFFIXES.map(suffix => `Contents/Frameworks/${productFilename}${suffix}.app/Contents/MacOS/${productFilename}${suffix}`),
+  ]
+  const missingHelpers = expectedIds.filter(id => !foundIds.has(id))
+  if (missingHelpers.length > 0) {
+    throw new Error(`missing expected macOS executables: ${missingHelpers.join(', ')}`)
+  }
+  const verified = []
+  for (const { filePath, binaryId } of targets) {
+    const slices = readMachOUuids(readFileSync(filePath))
+    for (const slice of slices) {
+      const expected = formatUuid(deriveMachOUuid({ appId: APP_ID, binaryId, cpuType: slice.cpuType, cpuSubType: slice.cpuSubType }))
+      if (slice.uuidString !== expected) {
+        throw new Error(`${binaryId} LC_UUID is ${slice.uuidString}, expected ${expected}`)
+      }
+      verified.push(`${binaryId}=${slice.uuidString}`)
+    }
+  }
+  return verified
+}
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const [given, shotFile] = process.argv.slice(2)
@@ -62,6 +92,15 @@ if (!existsSync(executable)) {
   if (missing.length > 0) {
     console.error(`check-packed: FAILED: missing from ${resources}:\n  ${missing.join('\n  ')}`)
     process.exit(1)
+  }
+  if (process.platform === 'darwin') {
+    try {
+      const verified = verifyMacMachOUuids(executable)
+      console.log(`check-packed: macOS LC_UUID verified on ${String(verified.length)} slice(s) (${verified.join(', ')})`)
+    } catch (error) {
+      console.error(`check-packed: FAILED: ${error instanceof Error ? error.message : String(error)}`)
+      process.exit(1)
+    }
   }
 }
 
@@ -376,12 +415,26 @@ function devtools(url, problems) {
 // on every platform so selector drift shows here rather than as a broken window. The page is
 // not in fullscreen here, so html:not([data-fullscreen]) is stripped before checking.
 const frameSheets = ['material.css', 'macos.css']
+// A rule that only ever matches a view the team first screen does not show cannot be judged
+// here: the Classic Agent bar mounts lazily (#2953), so a rule styling it would read as stale
+// drift. Such a rule says so in a comment right above it; the marker survives into the prelude
+// as a sentinel, which keeps the position intact for the rule splitting below.
+const FRAME_SKIP_MARKER = 'check-packed: skip-frame-check'
+const FRAME_SKIP_SENTINEL = '\u0000skip\u0000'
 function frameRules(file) {
-  const css = readFileSync(join(root, 'src', file), 'utf8').replace(/\/\*[\s\S]*?\*\//gu, '')
-  return [...css.matchAll(/([^{}]+)\{/gu)].map(([, selectors]) => selectors.split(',')
-    .map(selector => selector.trim().replace(/::(?:before|after)$/u, '').replace(/^html(?::not\(\[data-fullscreen\]\))?\s*/u, ''))
-    .filter(selector => selector !== '' && selector !== 'body'))
-    .filter(rule => rule.length > 0)
+  const css = readFileSync(join(root, 'src', file), 'utf8').replace(/\/\*([\s\S]*?)\*\//gu, (all, body) => (body.includes(FRAME_SKIP_MARKER) ? FRAME_SKIP_SENTINEL : ''))
+  const rules = []
+  const skipped = []
+  for (const [, prelude] of css.matchAll(/([^{}]+)\{/gu)) {
+    const marked = prelude.includes(FRAME_SKIP_SENTINEL)
+    const selectors = prelude.split(',')
+      .map(selector => selector.replaceAll(FRAME_SKIP_SENTINEL, '').trim().replace(/::(?:before|after)$/u, '').replace(/^html(?::not\(\[data-fullscreen\]\))?\s*/u, ''))
+      .filter(selector => selector !== '' && selector !== 'body')
+    if (selectors.length === 0) continue
+    if (marked) skipped.push(selectors)
+    else rules.push(selectors)
+  }
+  return { rules, skipped }
 }
 
 async function chat(cdp) {
@@ -399,15 +452,18 @@ async function chat(cdp) {
   await cdp.call('Log.enable')
   await until("document.querySelector('.bt-tile, .bt-row')", 'the team')
   for (const file of frameSheets) {
-    const stale = await evaluate(`${JSON.stringify(frameRules(file))}.filter(rule => !rule.some(selector => document.querySelector(selector) !== null)).map(rule => rule.join(', '))`)
+    const { rules, skipped } = frameRules(file)
+    for (const rule of skipped) console.log(`check-packed: src/${file}: not judged here (needs another view): ${rule.join(', ')}`)
+    const stale = await evaluate(`${JSON.stringify(rules)}.filter(rule => !rule.some(selector => document.querySelector(selector) !== null)).map(rule => rule.join(', '))`)
     if (stale.length > 0) throw new Error(`src/${file} no longer matches the page: ${stale.join(' | ')}`)
   }
   const main = await evaluate("fetch('api/bot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'state', payload: {} }) }).then(r => r.json()).then(r => r.value.mainBotId)")
   await evaluate(`document.querySelector(${JSON.stringify(`[data-bot-id="${main}"]`)}).click()`)
-  await until("document.querySelector('.bt-model-chip[aria-label]')", 'the model choice')
-  // Wait for a real model chip: setup actions share the chip class while the catalog is
-  // still loading, but only model choices carry an aria-label. The chip is rebound while the
-  // first team state arrives, so retry while the unchosen chip is still there.
+  await until("document.querySelector('.bt-model-choice .bt-q-opt[aria-label]')", 'the model choice')
+  // Wait for a real model option inside the DeepView model-choice card: setup actions and
+  // Manage models share `.bt-q-opt` while the catalog is loading, but only real model options
+  // carry an aria-label. The card rebinds while the first team state arrives, so retry while
+  // the unchosen option is still there.
   const greeting = text('先让团队帮你做哪块')
   const greetingDeadline = Date.now() + 120_000
   let modelClicks = 0
@@ -415,7 +471,7 @@ async function chat(cdp) {
   for (;;) {
     if (await evaluate(`(async () => Boolean(await (${greeting})))()`)) break
     if (Date.now() >= greetingDeadline) throw new Error(`timed out waiting for the greeting after ${modelClicks} model-choice click(s)`)
-    if (Date.now() >= nextModelClick && await evaluate("(() => { const chip = document.querySelector('.bt-model-chip[aria-label]:not(:disabled)'); if (chip === null || chip.disabled) return false; chip.click(); return true })()")) {
+    if (Date.now() >= nextModelClick && await evaluate("(() => { const option = document.querySelector('.bt-model-choice .bt-q-opt[aria-label]:not(:disabled)'); if (option === null || option.disabled) return false; option.click(); return true })()")) {
       modelClicks += 1
       nextModelClick = Date.now() + 5_000
     }
