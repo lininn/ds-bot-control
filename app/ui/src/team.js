@@ -772,7 +772,7 @@ export function createTeam({ onPluginsChange } = {}) {
       canReferenceChat: () => true,
       referenceChat: (sessionId, insertion) => chat.emit('reference-chat', { sessionId, insertion }),
       speech: () => (roster.getSnapshot().speech === true ? speechClient : undefined),
-      voiceSetup: providerId => (roster.getSnapshot().speech === true && providerId !== undefined
+      voiceSetup: providerId => (roster.getSnapshot().speech === true && typeof providerId === 'string' && providerId !== ''
         ? { prepare: () => requestPreparation(speechClient, providerId) }
         : null),
       closingReply: (sessionId, turn) => sessionStore.closingReply(sessionId, turn),
@@ -1361,6 +1361,7 @@ export function createTeam({ onPluginsChange } = {}) {
     useBotCompletions: use(botCompletions),
     useSessions: use(sessions),
     useSessionStatus: use(status),
+    usePendingInteractions: use(status),
     useSessionRetainInfo: (id, selector) => useSelect(sessions, list => selector(list.byId[id])),
     useFrame: use(withResizeTracking(frame)),
     useSidebarPref: use(withResizeTracking(effectiveSidebarPref)),
