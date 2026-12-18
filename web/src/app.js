@@ -83,6 +83,11 @@ export function App() {
   const [listing, setListing] = useState(false)
   const shellActions = useMemo(() => ({
     ...actions,
+    // Like the desktop window's sidebar actions: TeamSidebar must not drive the wire
+    // layout through toggleSidebar (its 0.7.0 host-collapse loop flips wide forever in
+    // this shell, where there is no DSH shell sidebar to collapse).
+    toggleSidebar: undefined,
+    setSidebarWide: undefined,
     landOn: id => { if (!listing) actions.landOn(id) },
     openSession: id => { setListing(false); return actions.openSession(id) },
     openAgent: id => { setListing(false); return actions.openAgent(id) },
@@ -121,7 +126,7 @@ export function App() {
     h('aside', { className: 'dsb-side' },
       h('div', { className: 'dsb-band' }),
       h('div', { className: 'dsb-side-list' },
-        wide ? null : h('button', { type: 'button', className: 'dsb-expand', 'aria-label': t('Expand sidebar'), title: t('Expand sidebar'), onClick: () => actions.toggleSidebar() }, h(BrandMark, { size: 22 })),
+        wide ? null : h('button', { type: 'button', className: 'dsb-expand', 'aria-label': t('Expand sidebar'), title: t('Expand sidebar'), onClick: () => actions.setSidebarPref('open') }, h(BrandMark, { size: 22 })),
         h(TeamSidebar, { ...views, wide })),
       h('div', { className: 'dsb-side-foot' },
         narrow ? h('button', { type: 'button', className: 'm-switch', onClick: () => location.assign('/devices') }, t('Switch device')) : null,
