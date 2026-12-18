@@ -17,9 +17,10 @@ name: Release
 # "latest" stays on the last stable version.
 #
 # Publish the release with "Set as latest release" turned off: the downloads job marks it Latest
-# once npm publish, Windows, macOS arm64, Linux, and (when needed) Android succeed (~8-10 min).
-# The Intel macOS (x64) build runs in parallel without blocking Latest, then asynchronously
-# attaches DS-Bot-*-mac-x64.zip and idempotently refreshes the download table and SHA256SUMS.txt.
+# once npm publish, Windows, Linux, and (when needed) Android succeed (~8-15 min).
+# Both macOS builds (arm64 and Intel x64) run in parallel without blocking Latest, then
+# asynchronously attach whichever DS-Bot-*-mac-*.zip archives succeeded and idempotently
+# refresh the download table and SHA256SUMS.txt.
 
 on:
   release:
@@ -462,9 +463,9 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  # Decoupled from downloads so Intel runner queues never block marking the release Latest.
-  # Once both downloads and app-macos-x64 finish, downloads-macos-x64 attaches the zip and
-  # idempotently refreshes the download table and SHA256SUMS.txt.
+  # Decoupled from downloads so macOS runner queues never block marking the release Latest.
+  # Once downloads finishes and either macOS build succeeds, downloads-macos attaches the
+  # available zip(s) and idempotently refreshes the download table and SHA256SUMS.txt.
   app-macos-x64:
     name: Desktop app zip (macOS x64)
     needs: validate
@@ -752,13 +753,12 @@ jobs:
 
   downloads:
     name: Download table, checksums and Latest
-    needs: [validate, publish, app-windows, app-macos-arm64, app-linux, app-android]
+    needs: [validate, publish, app-windows, app-linux, app-android]
     if: >-
       ${{ !cancelled() &&
           needs.validate.result == 'success' &&
           needs.publish.result == 'success' &&
           needs.app-windows.result == 'success' &&
-          needs.app-macos-arm64.result == 'success' &&
           needs.app-linux.result == 'success' &&
           (needs.app-android.result == 'success' || (needs.validate.outputs.build_android == 'false' && needs.app-android.result == 'skipped')) }}
     runs-on: ubuntu-latest
@@ -785,11 +785,6 @@ jobs:
         with:
           name: DS-Bot-win-x64
           path: ${{ runner.temp }}/packages
-      - name: Download macOS arm64 package artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: DS-Bot-mac-arm64
-          path: ${{ runner.temp }}/packages
       - name: Download Linux package artifact
         uses: actions/download-artifact@v4
         with:
@@ -810,7 +805,7 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           args=("$version" "$RUNNER_TEMP/packages" "$RUNNER_TEMP/attach")
           if [ -f "$RUNNER_TEMP/notes.md" ]; then args+=("$RUNNER_TEMP/notes.md"); fi
-          args+=(--pending mac-x64.zip --write-manifest "$RUNNER_TEMP/manifest/release-manifest.json")
+          args+=(--pending mac-arm64.zip --pending mac-x64.zip --write-manifest "$RUNNER_TEMP/manifest/release-manifest.json")
           if [ "$BUILD_ANDROID" = "false" ] && [ -n "$ANDROID_FALLBACK_VERSION" ]; then
             ext="android.apk=$ANDROID_FALLBACK_VERSION"
             if [ -n "$ANDROID_FALLBACK_SIZE" ]; then ext="${ext}:${ANDROID_FALLBACK_SIZE}"; fi
@@ -819,7 +814,7 @@ jobs:
           node scripts/release-notes.mjs "${args[@]}" > "$RUNNER_TEMP/body.md"
           ls -l "$RUNNER_TEMP/packages" "$RUNNER_TEMP/attach"
           cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload release manifest for async macOS x64 attachment
+      - name: Upload release manifest for async macOS attachment
         uses: actions/upload-artifact@v4
         with:
           name: release-manifest
@@ -831,7 +826,6 @@ jobs:
         run: |
           version="$(node -p "require('./package.json').version")"
           node scripts/legacy-release-assets.mjs \
-            "$RUNNER_TEMP/packages/DS-Bot-$version-mac-arm64.zip" \
             "$RUNNER_TEMP/packages/DS-Bot-$version-linux-amd64.deb"
           node scripts/release-upload.mjs "$TAG" "$RUNNER_TEMP"/packages/* "$RUNNER_TEMP"/attach/*
       - name: Put the download table on top of the notes
@@ -842,10 +836,10 @@ jobs:
         if: github.event_name == 'release' && !github.event.release.prerelease
         run: gh release edit "$TAG" --latest
 
-  downloads-macos-x64:
-    name: Attach macOS x64 zip and refresh checksums
-    needs: [validate, downloads, app-macos-x64]
-    if: ${{ !cancelled() && needs.downloads.result == 'success' && needs.app-macos-x64.result == 'success' }}
+  downloads-macos:
+    name: Attach macOS zips and refresh checksums
+    needs: [validate, downloads, app-macos-arm64, app-macos-x64]
+    if: ${{ !cancelled() && needs.downloads.result == 'success' && (needs.app-macos-arm64.result == 'success' || needs.app-macos-x64.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -867,7 +861,14 @@ jobs:
         with:
           name: release-manifest
           path: ${{ runner.temp }}/manifest
+      - name: Download macOS arm64 package artifact
+        if: needs.app-macos-arm64.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: DS-Bot-mac-arm64
+          path: ${{ runner.temp }}/packages
       - name: Download macOS x64 package artifact
+        if: needs.app-macos-x64.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: DS-Bot-mac-x64
@@ -881,17 +882,24 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           args=("$version" "$RUNNER_TEMP/packages" "$RUNNER_TEMP/attach")
           if [ -f "$RUNNER_TEMP/notes.md" ]; then args+=("$RUNNER_TEMP/notes.md"); fi
-          args+=(--merge-manifest "$RUNNER_TEMP/manifest/release-manifest.json")
+          args+=(--pending mac-arm64.zip --pending mac-x64.zip --merge-manifest "$RUNNER_TEMP/manifest/release-manifest.json")
           node scripts/release-notes.mjs "${args[@]}" > "$RUNNER_TEMP/body.md"
           ls -l "$RUNNER_TEMP/packages" "$RUNNER_TEMP/attach"
           cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: Attach macOS x64 zip, legacy alias and updated SHA256SUMS.txt
+      - name: Attach macOS zips, legacy aliases and updated SHA256SUMS.txt
         if: github.event_name == 'release'
         run: |
+          set -euo pipefail
           version="$(node -p "require('./package.json').version")"
-          node scripts/legacy-release-assets.mjs \
-            "$RUNNER_TEMP/packages/DS-Bot-$version-mac-x64.zip"
-          # Upload updated SHA256SUMS.txt before publishing the macOS x64 archives so
+          legacy_targets=()
+          for arch in arm64 x64; do
+            f="$RUNNER_TEMP/packages/DS-Bot-$version-mac-$arch.zip"
+            if [ -f "$f" ]; then legacy_targets+=("$f"); fi
+          done
+          if [ "${#legacy_targets[@]}" -gt 0 ]; then
+            node scripts/legacy-release-assets.mjs "${legacy_targets[@]}"
+          fi
+          # Upload updated SHA256SUMS.txt before publishing the macOS archives so
           # early downloaders never observe an archive missing from the checksum file.
           node scripts/release-upload.mjs "$TAG" "$RUNNER_TEMP"/attach/*
           node scripts/release-upload.mjs "$TAG" "$RUNNER_TEMP"/packages/*

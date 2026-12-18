@@ -272,8 +272,8 @@ test('the script stops when a package is missing, so the release is not marked L
 })
 
 // A releases/latest link must never reach a release before primary builds + npm publish finish,
-// while macOS x64 runs asynchronously and refreshes checksums/notes after downloads succeeds.
-test('release.yml marks Latest after primary builds + publish, decouples macOS x64 async upload, gates Milestone, and skips unchanged Android', () => {
+// while macOS builds run asynchronously and refresh checksums/notes after downloads succeeds.
+test('release.yml marks Latest after primary builds + publish, decouples macOS async upload, gates Milestone, and skips unchanged Android', () => {
   const workflow = YAML.parse(read('../../.github/workflows/release.yml'))
   const runs = job => (job.steps ?? []).map(step => step.run ?? '').join('\n')
   const latest = Object.entries(workflow.jobs).filter(([, job]) => /gh release edit "\$TAG" --latest/u.test(runs(job)))
@@ -287,26 +287,29 @@ test('release.yml marks Latest after primary builds + publish, decouples macOS x
   }
 
   // Primary producers must all finish before downloads marks Latest.
-  for (const primary of ['validate', 'publish', 'app-windows', 'app-macos-arm64', 'app-linux', 'app-android']) {
+  for (const primary of ['validate', 'publish', 'app-windows', 'app-linux', 'app-android']) {
     assert.ok(before(name).has(primary), `${name} must come after ${primary}`)
   }
 
-  // Intel macOS x64 must NOT block Latest; it attaches via downloads-macos-x64 after downloads completes.
+  // macOS builds must NOT block Latest; they attach via downloads-macos after downloads completes.
+  assert.ok(!before(name).has('app-macos-arm64'), 'app-macos-arm64 must not block downloads/Latest')
   assert.ok(!before(name).has('app-macos-x64'), 'app-macos-x64 must not block downloads/Latest')
+  assert.ok(workflow.jobs['app-macos-arm64'], 'app-macos-arm64 job must exist')
   assert.ok(workflow.jobs['app-macos-x64'], 'app-macos-x64 job must exist')
-  const x64Attach = workflow.jobs['downloads-macos-x64']
-  assert.ok(x64Attach, 'downloads-macos-x64 job must exist')
-  assert.ok(before('downloads-macos-x64').has('downloads'))
-  assert.ok(before('downloads-macos-x64').has('app-macos-x64'))
-  assert.match(runs(x64Attach), /--merge-manifest/u)
-  assert.match(runs(x64Attach), /node scripts\/release-upload\.mjs /u)
-  assert.doesNotMatch(runs(x64Attach), /--latest/u)
+  const macosAttach = workflow.jobs['downloads-macos']
+  assert.ok(macosAttach, 'downloads-macos job must exist')
+  assert.ok(before('downloads-macos').has('downloads'))
+  assert.ok(before('downloads-macos').has('app-macos-arm64'))
+  assert.ok(before('downloads-macos').has('app-macos-x64'))
+  assert.match(runs(macosAttach), /--merge-manifest/u)
+  assert.match(runs(macosAttach), /node scripts\/release-upload\.mjs /u)
+  assert.doesNotMatch(runs(macosAttach), /--latest/u)
 
   // Top-level permissions stay read-only; contents:write is scoped to publishing jobs only.
   assert.equal(workflow.permissions.contents, 'read')
   assert.equal(workflow.jobs.publish.permissions?.contents, 'write')
   assert.equal(workflow.jobs.downloads.permissions?.contents, 'write')
-  assert.equal(workflow.jobs['downloads-macos-x64'].permissions?.contents, 'write')
+  assert.equal(workflow.jobs['downloads-macos'].permissions?.contents, 'write')
 
   // validate checks Milestone (with hotfix trailer scoped to current release commits only, never HEAD^1),
   // streams filtered release JSON via stdin (avoiding Linux 128 KiB MAX_ARG_STRLEN), verifies ancestor tags,
@@ -326,7 +329,7 @@ test('release.yml marks Latest after primary builds + publish, decouples macOS x
 
   // No app build job may attach assets directly to the GitHub release before publish succeeds.
   for (const [other, cfg] of Object.entries(workflow.jobs)) {
-    if (other === name || other === 'downloads-macos-x64' || other === 'publish') continue
+    if (other === name || other === 'downloads-macos' || other === 'publish') continue
     assert.doesNotMatch(runs(cfg), /gh release upload|release-upload\.mjs/u, `${other} must not upload directly to the release before publish passes`)
   }
   assert.match(job.steps.at(-1).run, /^gh release edit "\$TAG" --latest$/u)
