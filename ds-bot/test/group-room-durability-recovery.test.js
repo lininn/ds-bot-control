@@ -1212,7 +1212,9 @@ test('PR #3128 R19 P1-2: transient EIO during cold orphan reconstruction retains
   await cold.root.sessionController.resolveAgent(sid)
   await cold.rt.adoptLiveWork({ lazy: true })
   await cold.rt.ledger.flush().catch(() => {})
-  assert.ok(coldFailures >= 2, `expected transient cold failures >= 2, got ${coldFailures}`)
+  // The retry timer fires asynchronously; wait for the second cold attempt instead of
+  // asserting immediately (slow CI runners otherwise observe only the first failure).
+  await settle(() => coldFailures >= 2, 8000, () => `expected transient cold failures >= 2, got ${coldFailures}`)
   assert.equal(cold.rt.ledger.records(book).filter(r => r.rpcId === rid && r.dispatch === 'pending').length, 0)
 
   // Restore disk health WITHOUT any manual retry, new send, or restart -> must auto-recover!
