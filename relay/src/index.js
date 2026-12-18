@@ -411,8 +411,61 @@ function handleFeed(req, res, session) {
   })
 }
 
+// One Session follow: the phone's SSE is fed by the desktop's `stream-event` frames until
+// `end`/`error`. A same-origin GET carries no Origin header, and the session cookie is
+// SameSite=Lax, so the CSRF check that guards POSTs does not apply here.
+function handleSession(req, res, session, url) {
+  const conn = selectedDevice(req, session)
+  if (conn === undefined) return sendJson(res, 409, { ok: false, error: { code: 'relay/no-device', message: 'No device selected', details: {} } })
+  // Only the follow parameters travel; anything else the desktop refuses anyway.
+  const query = {}
+  for (const key of ['id', 'parent', 'mode', 'max', 'after', 'stats']) {
+    const value = url.searchParams.get(key)
+    if (value !== null && value !== '') query[key] = value
+  }
+  res.writeHead(200, {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-store',
+    connection: 'keep-alive',
+    'x-accel-buffering': 'no',
+  })
+  let closed = false
+  const controller = new AbortController()
+  const keepalive = setInterval(() => {
+    try { res.write(': keepalive\n\n') } catch { /* closed */ }
+  }, 20_000)
+  keepalive.unref?.()
+  const finish = () => {
+    if (closed) return
+    closed = true
+    clearInterval(keepalive)
+    controller.abort()
+    try { res.end() } catch { /* already closed */ }
+  }
+  req.on('close', finish)
+  const write = (event, data) => {
+    if (closed) return
+    try { res.write(`event: ${event}\ndata: ${JSON.stringify(data ?? {})}\n\n`) } catch { /* closed */ }
+  }
+  try {
+    hub.openStream(conn, 'session', { query }, {
+      signal: controller.signal,
+      onEvent: (event, data) => {
+        write(event, data)
+        if (event === 'end' || event === 'error') finish()
+      },
+    })
+  } catch (error) {
+    write('error', { code: error?.code ?? 'relay/error', message: error?.message ?? 'Relay error' })
+    finish()
+  }
+}
+
 function matchApi(pathname) {
-  let match = /^\/web-dist\/([^/]+)\/api\/bot(\/feed)?$/.exec(pathname)
+  let match = /^\/web-dist\/([^/]+)\/api\/bot\/session$/.exec(pathname)
+  if (match) return { kind: 'session' }
+  if (pathname === '/api/bot/session') return { kind: 'session' }
+  match = /^\/web-dist\/([^/]+)\/api\/bot(\/feed)?$/.exec(pathname)
   if (match) return { kind: match[2] ? 'feed' : 'bot' }
   match = /^\/api\/bot(\/feed)?$/.exec(pathname)
   if (match) return { kind: match[1] ? 'feed' : 'bot' }
@@ -469,6 +522,7 @@ async function route(req, res) {
   if (api !== undefined) {
     if (session === null) return sendJson(res, 401, { ok: false, error: { code: 'relay/unauthorized', message: 'Sign in', details: {} } })
     if (api.kind === 'feed' && method === 'GET') return handleFeed(req, res, session)
+    if (api.kind === 'session' && method === 'GET') return handleSession(req, res, session, url)
     if (api.kind === 'bot' && method === 'POST') return handleBot(req, res, session)
     return sendJson(res, 405, { status: false, message: 'method not allowed' })
   }

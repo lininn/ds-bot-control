@@ -90,3 +90,49 @@ test('signing out closes only that session’s live feeds', async () => {
   assert.equal(mine.ended, true)
   assert.equal(other.ended, false)
 })
+
+test('a stream reaches the desktop and its frames reach the caller', async () => {
+  const { hub, ws, ready } = connectedHub()
+  const conn = await ready
+  const events = []
+  hub.openStream(conn, 'session', { query: { id: 'ses-1' } }, {
+    onEvent: (event, data) => events.push([event, data]),
+  })
+  assert.deepEqual(ws.sent.filter(message => message.t === 'stream'), [
+    { t: 'stream', id: ws.sent.find(message => message.t === 'stream').id, endpoint: 'session', payload: { query: { id: 'ses-1' } } },
+  ])
+  const id = ws.sent.find(message => message.t === 'stream').id
+  ws.emit('message', JSON.stringify({ t: 'stream-event', id, event: 'frame', data: { n: 1 } }))
+  ws.emit('message', JSON.stringify({ t: 'stream-event', id, event: 'end', data: {} }))
+  assert.deepEqual(events, [['frame', { n: 1 }], ['end', {}]])
+  // An ended stream ignores stray late frames from the desktop.
+  ws.emit('message', JSON.stringify({ t: 'stream-event', id, event: 'frame', data: { late: true } }))
+  assert.equal(events.length, 2)
+})
+
+test('a cancelled stream tells the desktop to stop and ignores late frames', async () => {
+  const { hub, ws, ready } = connectedHub()
+  const conn = await ready
+  const controller = new AbortController()
+  const events = []
+  hub.openStream(conn, 'session', { query: {} }, {
+    signal: controller.signal,
+    onEvent: (event, data) => events.push([event, data]),
+  })
+  controller.abort()
+  assert.equal(ws.sent.filter(message => message.t === 'cancel').length, 1)
+  const id = ws.sent.find(message => message.t === 'stream').id
+  ws.emit('message', JSON.stringify({ t: 'stream-event', id, event: 'frame', data: {} }))
+  assert.equal(events.length, 0)
+})
+
+test('a disconnected device ends its streams with an offline error', async () => {
+  const { hub, ws, ready } = connectedHub()
+  const conn = await ready
+  const events = []
+  hub.openStream(conn, 'session', { query: {} }, {
+    onEvent: (event, data) => events.push([event, data]),
+  })
+  ws.emit('close', {})
+  assert.deepEqual(events, [['error', { code: 'relay/offline', message: 'Device disconnected' }]])
+})

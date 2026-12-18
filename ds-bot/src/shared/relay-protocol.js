@@ -2,8 +2,14 @@
 // Kept free of imports so the relay server can copy this one file without taking a
 // dependency on ds-bot.
 //
-// Connector → relay:  bind, response, feed-event, pong
-// Relay → connector:  bound, denied, request, cancel, feed-subscribe, feed-unsubscribe, ping
+// Connector → relay:  bind, response, feed-event, stream-event, pong
+// Relay → connector:  bound, denied, request, stream, cancel, feed-subscribe, feed-unsubscribe, ping
+//
+// A `stream` opens a long read the connector answers with many `stream-event` frames (same
+// id) and no `response`: the relay writes each frame to the phone's SSE and closes it on
+// `end`/`error`. `cancel` (and a dead socket) aborts it like any request. Additive, so an
+// older relay ignores `stream-event` and an older connector ignores `stream` — the phone
+// sees a silent stream until it updates the desktop.
 
 // Bumped when a request/response or feed shape changes incompatibly. The relay refuses a
 // connector whose protocol differs from the web bundle it serves.
@@ -16,6 +22,8 @@ export const MSG = {
   denied: 'denied',
   request: 'request',
   response: 'response',
+  stream: 'stream',
+  streamEvent: 'stream-event',
   cancel: 'cancel',
   feedSubscribe: 'feed-subscribe',
   feedUnsubscribe: 'feed-unsubscribe',
@@ -36,7 +44,7 @@ export const CLOSE_BAD_PROTOCOL = 4003
 // again at the relay before it forwards.
 const ALLOWED_ENDPOINTS = new Set([
   'state', 'models', 'efforts', 'thinking', 'exchange', 'exchange-text', 'file-text',
-  'earlier', 'chat', 'send', 'resume', 'run-stats', 'usage', 'room-progress',
+  'earlier', 'chat', 'send', 'resume', 'run-stats', 'usage', 'room-progress', 'session',
   'create-bot', 'update-bot', 'delete-bot', 'set-main', 'set-prefs', 'duplicate-bot',
   'create-room', 'update-room', 'delete-room', 'add-agent', 'remove-agent',
   'agent-session', 'agent-adopt', 'agent-archive', 'agent-rename', 'set-flags',

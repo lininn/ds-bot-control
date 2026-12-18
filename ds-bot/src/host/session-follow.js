@@ -587,6 +587,77 @@ export function install(rt) {
     return withMentionRecords(request.address, page)
   }
 
+  // The same contract as the api/bot/session route, yielded as { event, data } frames for a
+  // transport that is not a Response — the relay connector streams them over its socket.
+  // Validation errors come out as an `error` frame, live output as `frame`/`end`, and
+  // classic-stats (`stats=1`) as `classic-stats`, exactly as the route writes them.
+  const followFrames = (query, signal) => followFramesImpl(query, signal)
+  rt.sessionFollowFrames = followFrames
+
+  async function* followFramesImpl(query, signal) {
+    const stats = query?.stats === '1'
+    let follow
+    try {
+      await rt.load()
+      const max = whole(query.max, 'max', 1)
+      const after = whole(query.after, 'after', 0)
+      const address = addressOf({ sessionId: query.id, parent: query.parent, mode: query.mode })
+      requireGenericRead(address)
+      if (groupAddress(address)) await rt.loadSecrets()
+      follow = {
+        request: { address, assistantStream: true, ...(max === undefined ? {} : { maxMessages: max }) },
+        after,
+      }
+    } catch (error) {
+      yield { event: 'error', data: { code: error.code ?? 'bot/invalid', message: error.message } }
+      return
+    }
+    if (stats) {
+      const { address } = follow.request
+      await rt.refresh()
+      try {
+        requireClassicSession(rt, address.kind === 'session' ? address.sessionId : address.childSessionId)
+        if (address.kind !== 'session') throw Object.assign(new Error('Classic stats require a top-level Session address'), { code: 'bot/refused' })
+      } catch (error) {
+        yield { event: 'error', data: { code: error.code, message: error.message } }
+        return
+      }
+    }
+    const stop = new AbortController()
+    const ended = () => stop.abort()
+    signal?.addEventListener('abort', ended, { once: true })
+    if (signal?.aborted) ended()
+    // classic-stats events are pushed by a callback between awaits, so queue and drain them.
+    const queued = []
+    let statsFollow
+    let live = false
+    const projectText = streamVaultText(() => rt.groupVaultMask(ownerSession(follow.request.address)))
+    try {
+      if (stats) statsFollow = followClassicStats(rt, follow.request.address.sessionId, (event, data) => queued.push({ event, data }))
+      for await (const frame of resumedFollow(follow.request, follow.after, stop.signal)) {
+        if (stop.signal.aborted) break
+        while (queued.length > 0) yield queued.shift()
+        const { address } = follow.request
+        const value = frame?.type === 'snapshot' ? withMentionRecords(address, frame, projectText)
+          : frame?.type === 'event' ? { ...frame, event: projectEvent(address, frame.event, { live }) } : projectStream(address, frame, projectText)
+        yield { event: 'frame', data: value }
+        if (frame?.type === 'snapshot') {
+          while (queued.length > 0) yield queued.shift()
+          live = true
+        }
+      }
+      if (!stop.signal.aborted) yield { event: 'end', data: {} }
+    } catch (error) {
+      if (!stop.signal.aborted) {
+        const mapped = windowError(error)
+        yield { event: 'error', data: { code: errorCode(mapped), message: mapped.message } }
+      }
+    } finally {
+      statsFollow?.close()
+      signal?.removeEventListener?.('abort', ended)
+    }
+  }
+
   ctx.effect(() => ctx.connection.fetch.register({
     path: SESSION_ROUTE,
     methods: ['GET'],

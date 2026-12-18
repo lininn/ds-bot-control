@@ -325,6 +325,7 @@ export function createConnector({
   machineId = '',
   handle,
   subscribeFeed,
+  openStream,
   WebSocketImpl = globalThis.WebSocket,
   logger = console,
   random = Math.random,
@@ -385,6 +386,34 @@ export function createConnector({
     entry.controller.abort()
   }
 
+  // A relay-opened long read (the session follow): every yielded frame leaves as its own
+  // `stream-event`; the relay closes the phone's SSE on `end`/`error`. `cancel` and a dead
+  // socket abort the generator like any request, so the desktop stops reading too.
+  const streamOut = async (message) => {
+    const id = message.id
+    if (typeof openStream !== 'function') {
+      send({ t: MSG.streamEvent, id, event: 'error', data: { code: 'relay/unsupported', message: 'Update the desktop app to stream sessions' } })
+      return
+    }
+    if (isForbiddenEndpoint(String(message.endpoint ?? ''))) {
+      send({ t: MSG.streamEvent, id, event: 'error', data: { code: 'bot/forbidden', message: 'Not available remotely' } })
+      return
+    }
+    const entry = { controller: new AbortController(), cancelled: false }
+    inflight.set(id, entry)
+    try {
+      for await (const { event, data } of openStream(String(message.endpoint ?? ''), message.payload, entry.controller.signal)) {
+        if (entry.cancelled) return
+        // A failed send means the socket is dying; cleanup() aborts the rest anyway.
+        if (!send({ t: MSG.streamEvent, id, event, data })) return
+      }
+    } catch (error) {
+      if (!entry.cancelled) send({ t: MSG.streamEvent, id, event: 'error', data: { code: error?.code ?? 'bot/error', message: error?.message ?? String(error) } })
+    } finally {
+      inflight.delete(id)
+    }
+  }
+
   const abortInflight = () => {
     for (const entry of inflight.values()) {
       entry.cancelled = true
@@ -413,6 +442,7 @@ export function createConnector({
     } catch { return }
     switch (message?.t) {
       case MSG.request: void answer(message); break
+      case MSG.stream: void streamOut(message); break
       case MSG.cancel: cancel(message); break
       case MSG.feedSubscribe: startFeed(message); break
       case MSG.feedUnsubscribe: stopFeed(); break
@@ -595,6 +625,15 @@ export function install(rt) {
     config: config ?? {},
     handle: (endpoint, payload, signal) => (rt.handle ?? rt.channelCall)(endpoint, payload, signal),
     subscribeFeed: subscriber => rt.feedTap(subscriber),
+    // A stream endpoint yields its frames (session-follow's `sessionFollowFrames`); an
+    // endpoint this build cannot stream yields one `error` frame so the phone stops waiting.
+    openStream: (endpoint, payload, signal) => (async function* () {
+      if (endpoint !== 'session' || typeof rt.sessionFollowFrames !== 'function') {
+        yield { event: 'error', data: { code: 'relay/unsupported', message: 'Update the desktop app to stream sessions' } }
+        return
+      }
+      yield* rt.sessionFollowFrames(payload?.query ?? {}, signal)
+    })(),
     readOnly: () => rt.readOnly?.(),
     logger: ctx.logger ?? console,
   })

@@ -1,6 +1,10 @@
 // Copy of ds-bot/src/shared/relay-protocol.js: the wire contract between the desktop
 // connector and this relay. Kept here so the relay takes no dependency on ds-bot.
 // v2: bind uses a relay-issued device credential and a runtime machineId.
+// Additive streaming: a `stream` opens a long read the connector answers with many
+// `stream-event` frames (same id) and no `response`; `cancel` aborts it like any request.
+// An older connector ignores `stream` (its phone's stream just stays silent until the
+// desktop updates), and an older relay ignores `stream-event`.
 export const RELAY_PROTOCOL = 2
 
 export const MSG = {
@@ -9,6 +13,8 @@ export const MSG = {
   denied: 'denied',
   request: 'request',
   response: 'response',
+  stream: 'stream',
+  streamEvent: 'stream-event',
   cancel: 'cancel',
   feedSubscribe: 'feed-subscribe',
   feedUnsubscribe: 'feed-unsubscribe',
@@ -26,7 +32,7 @@ export const CLOSE_BAD_PROTOCOL = 4003
 // ds-bot/src/shared/relay-protocol.js.
 const ALLOWED_ENDPOINTS = new Set([
   'state', 'models', 'efforts', 'thinking', 'exchange', 'exchange-text', 'file-text',
-  'earlier', 'chat', 'send', 'resume', 'run-stats', 'usage', 'room-progress',
+  'earlier', 'chat', 'send', 'resume', 'run-stats', 'usage', 'room-progress', 'session',
   'create-bot', 'update-bot', 'delete-bot', 'set-main', 'set-prefs', 'duplicate-bot',
   'create-room', 'update-room', 'delete-room', 'add-agent', 'remove-agent',
   'agent-session', 'agent-adopt', 'agent-archive', 'agent-rename', 'set-flags',

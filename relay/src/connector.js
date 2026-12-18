@@ -83,6 +83,7 @@ export class Hub {
       version: '',
       apiProtocol: 0,
       pending: new Map(),
+      streams: new Map(),
       feedClients: new Set(),
       feedSubscribed: false,
       lastSeen: now,
@@ -134,6 +135,7 @@ export class Hub {
     }
     switch (message?.t) {
       case MSG.response: this.settle(conn, message); break
+      case MSG.streamEvent: this.streamEvent(conn, message); break
       case MSG.pong: conn.lastSeen = Date.now(); break
       case MSG.ping: this.send(conn, { t: MSG.pong, at: message.at }); break
       case MSG.feedEvent: this.fanout(conn, message); break
@@ -389,6 +391,47 @@ export class Hub {
     })
   }
 
+  // A long read the connector answers in frames: `onEvent(event, data)` per `stream-event`,
+  // no promise to settle. The caller closes its own SSE on `end`/`error` and aborts its
+  // signal when the phone leaves; a dead socket aborts the stream like any request.
+  openStream(conn, endpoint, payload, { signal, onEvent } = {}) {
+    if (conn === undefined || conn.bound !== true || conn.ws.readyState !== OPEN) {
+      throw Object.assign(new Error('Device offline'), { code: 'relay/offline' })
+    }
+    const id = randomUUID()
+    const finish = () => {
+      conn.streams.delete(id)
+      signal?.removeEventListener?.('abort', abort)
+    }
+    const abort = () => {
+      if (!conn.streams.has(id)) return
+      // v2 only: tell the desktop to stop reading.
+      this.send(conn, { t: MSG.cancel, id })
+      finish()
+    }
+    conn.streams.set(id, { onEvent, signal, abort })
+    if (signal?.aborted) {
+      abort()
+      return
+    }
+    signal?.addEventListener?.('abort', abort, { once: true })
+    if (!this.send(conn, { t: MSG.stream, id, endpoint, payload })) {
+      finish()
+      throw Object.assign(new Error('Device offline'), { code: 'relay/offline' })
+    }
+  }
+
+  streamEvent(conn, message) {
+    const stream = conn.streams.get(message.id)
+    if (stream === undefined) return
+    conn.lastSeen = Date.now()
+    if (message.event === 'end' || message.event === 'error') {
+      conn.streams.delete(message.id)
+      stream.signal?.removeEventListener?.('abort', stream.abort)
+    }
+    try { stream.onEvent?.(message.event, message.data) } catch { /* the phone's writer failed; its res close ends it */ }
+  }
+
   // A revoked device is dropped and its phones are told the feed is over, rather than
   // leaving them waiting on a socket that will never answer again.
   revokeDevice(username, deviceId) {
@@ -412,6 +455,11 @@ export class Hub {
       pending.resolve({ ok: false, error: { code: 'relay/offline', message: 'Device disconnected', details: {} } })
       conn.pending.delete(id)
     }
+    for (const [, stream] of conn.streams) {
+      try { stream.onEvent?.('error', { code: 'relay/offline', message: 'Device disconnected' }) } catch { /* closed */ }
+      stream.signal?.removeEventListener?.('abort', stream.abort)
+    }
+    conn.streams.clear()
     for (const client of [...conn.feedClients]) this.closeFeed(client)
     conn.feedClients.clear()
     if (conn.bound) {

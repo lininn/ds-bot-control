@@ -144,3 +144,60 @@ test('several close events for one socket schedule one reconnect', async () => {
   assert.equal(sockets.length, 2)
   connector.stop()
 })
+
+test('a stream is answered in stream-event frames and cancelled like a request', async () => {
+  const sockets = []
+  let seen
+  const connector = connectorFor(sockets, async () => ({ ok: true }))
+  // createConnector has no openStream here; build one with the injection it accepts.
+  const streaming = createConnector({
+    url: 'ws://relay.test/connector',
+    token: 'device-token',
+    deviceId: 'dev-1',
+    machineId: 'machine-1',
+    handle: async () => ({ ok: true }),
+    openStream: async function* (_endpoint, payload, signal) {
+      seen = signal
+      yield { event: 'frame', data: { hello: payload?.query?.id } }
+      yield { event: 'end', data: {} }
+      // A generator that would go on forever is stopped by the cancel below.
+      await new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Object.assign(new Error('cancelled'), { code: 'bot/cancelled' })))
+      })
+    },
+    WebSocketImpl: socketFactory(sockets),
+    random: () => 0,
+  })
+  streaming.start()
+  const socket = sockets[0]
+  socket.open()
+  await tick()
+  socket.message({ t: MSG.stream, id: 's1', endpoint: 'session', payload: { query: { id: 'ses-1' } } })
+  await tick()
+  const frames = socket.sent.filter(message => message.t === MSG.streamEvent)
+  assert.deepEqual(frames, [
+    { t: MSG.streamEvent, id: 's1', event: 'frame', data: { hello: 'ses-1' } },
+    { t: MSG.streamEvent, id: 's1', event: 'end', data: {} },
+  ])
+  assert.equal(socket.sent.some(message => message.t === MSG.response), false)
+  // The generator only ends when the relay cancels the id it has already ended.
+  socket.message({ t: MSG.cancel, id: 's1' })
+  await tick()
+  assert.equal(seen.aborted, true)
+  streaming.stop()
+})
+
+test('a connector without openStream answers a stream with one error frame', async () => {
+  const sockets = []
+  const connector = connectorFor(sockets, async () => ({ ok: true }))
+  connector.start()
+  const socket = sockets[0]
+  socket.open()
+  await tick()
+  socket.message({ t: MSG.stream, id: 's2', endpoint: 'session', payload: { query: {} } })
+  await tick()
+  assert.deepEqual(socket.sent.filter(message => message.t === MSG.streamEvent), [
+    { t: MSG.streamEvent, id: 's2', event: 'error', data: { code: 'relay/unsupported', message: 'Update the desktop app to stream sessions' } },
+  ])
+  connector.stop()
+})
