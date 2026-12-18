@@ -1574,6 +1574,8 @@ export interface HostRuntime {
   sessionEndpoint: any
   /** @owner src/host/folders.js */
   sessionFolder: any
+  /** @owner src/host/session-follow.js */
+  sessionFollowFrames: any
   /** @owner src/host/mentions.js */
   sessionMentionData: any
   /** @owner src/host/mentions.js */

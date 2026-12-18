@@ -148,7 +148,6 @@ test('several close events for one socket schedule one reconnect', async () => {
 test('a stream is answered in stream-event frames and cancelled like a request', async () => {
   const sockets = []
   let seen
-  const connector = connectorFor(sockets, async () => ({ ok: true }))
   // createConnector has no openStream here; build one with the injection it accepts.
   const streaming = createConnector({
     url: 'ws://relay.test/connector',
