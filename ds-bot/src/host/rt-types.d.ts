@@ -1341,6 +1341,8 @@ export interface HostRuntime {
   /** @owner src/host/secrets.js */
   redactGroupVaultArgument: any
   /** @owner src/host/secrets.js */
+  redactGroupVaultScope: any
+  /** @owner src/host/secrets.js */
   redactSecrets: any
   /** @owner src/host/parts.js */
   redriveInbox: any
