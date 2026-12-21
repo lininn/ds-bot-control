@@ -346,6 +346,8 @@ export interface HostRuntime {
   closeComputerWaiters: any
   /** @owner src/host/handoffs.js */
   closedWorkOf: any
+  /** @owner src/host/parts.js */
+  closeEphemeralSession: any
   /** @owner src/host/local-agents/index.js */
   closeLocalAgentSession: any
   /** @owner src/host/handoffs.js */
@@ -1118,6 +1120,8 @@ export interface HostRuntime {
   onWorkSettled: any
   /** @owner src/host/handoffs.js */
   openCall: any
+  /** @owner src/host/parts.js */
+  openEphemeralSession: any
   /** @owner src/host/groups.js */
   openRoomCall: any
   /** @owner src/host/room-reports.js */
