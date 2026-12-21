@@ -7883,7 +7883,55 @@ export function install(rt) {
     }
   }
 
-  Object.assign(rt, { clock, partsOf, partsOfTask, partsOfThread, historyEntry, partLines, noteText, earlierPage, chatPage, agentPage, taskPage, displayItems, applySteps, followFolder, followEngine, heldBack, hasHeldPartDelivery, openTaskPart, forkForegroundPart, forgetSessionParts, recoverNewPart, recoverGroupNewPart, isGroupNewPartActive, waitForGroupNewPart, recoverMissingSession, restoreStepInput: restore, redriveInbox, isSwitchingPart: id => switches.has(id), isCheckingContext: id => checking.has(id) || condensing.has(id), isCompactingPart: id => condensing.has(id), isMovingInboxMessage: id => id !== undefined && movingInboxMessages.has(id), applyBotPreset, noteDefaultPresetPending, sessionTokens: session => tokensOf(session), switchJobs: () => switches.values(), clearAutoSwitchChain, clearToolHistoryRecovery })
+  // Opens a brand-new blank Session for one isolated external API Run without
+  // touching `bot.sessionId`, `bot.tasks[]`, or the desktop foreground chat.
+  async function openEphemeralSession(bot, runId) {
+    const dir = rt.workDirOf({ botId: bot.id })
+    const sessionId = await rt.createSession(`${bot.name} · API ${runId}`, { dir, bot })
+    try {
+      const mainAgent = ctx.get('agents')?.get(rt.chatOf(bot.id))
+      const picked = await freshRoute(bot, mainAgent?.session, sessionId, dir)
+      if (picked !== undefined) await selectRoute({ name: bot.name }, sessionId, picked)
+      await rt.applyPermission(bot, sessionId)
+        .catch(error => rt.warn('ds-bot: permission for ephemeral run %s of %s not applied: %s', runId, bot.name, error))
+      if (rt.botOf(bot.id) !== bot) {
+        await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
+          .catch(error => rt.warn('ds-bot: unused ephemeral session of %s not archived: %s', bot.name, error))
+        throw Object.assign(new Error('Bot no longer exists'), { code: 'bot/not-found' })
+      }
+      rt.chatOwners.set(sessionId, bot.id)
+      rt.taskOwners.set(sessionId, { botId: bot.id, taskId: runId, ephemeral: true })
+      return sessionId
+    } catch (error) {
+      rt.chatOwners.delete(sessionId)
+      rt.taskOwners.delete(sessionId)
+      rt.forgetCacheAffinity?.(sessionId)
+      rt.forgetLocalAgentSession?.(sessionId)
+      await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
+        .catch(archiveError => rt.warn('ds-bot: failed ephemeral session of %s not archived: %s', bot.name, archiveError))
+      throw error
+    }
+  }
+
+  // Stops any live activity and removes ownership for an isolated API Session.
+  async function closeEphemeralSession(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    const owner = rt.taskOwners.get(sessionId)
+    if (owner !== undefined && owner.ephemeral !== true) return
+    rt.chatOwners.delete(sessionId)
+    rt.taskOwners.delete(sessionId)
+    rt.forgetCacheAffinity?.(sessionId)
+    await rt.closeLocalAgentSession?.(sessionId)
+      ?.catch(error => rt.warn('ds-bot: local agent of ephemeral session %s did not stop: %s', sessionId, error))
+    forgetSessionParts(sessionId)
+    rt.forgetSessionTurn?.(sessionId)
+    rt.forgetSessionModel?.(sessionId)
+    rt.forgetSessionChanges?.(sessionId)
+    await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
+      .catch(error => rt.warn('ds-bot: ephemeral session %s not archived: %s', sessionId, error))
+  }
+
+  Object.assign(rt, { clock, partsOf, partsOfTask, partsOfThread, historyEntry, partLines, noteText, earlierPage, chatPage, agentPage, taskPage, displayItems, applySteps, followFolder, followEngine, heldBack, hasHeldPartDelivery, openTaskPart, openEphemeralSession, closeEphemeralSession, forkForegroundPart, forgetSessionParts, recoverNewPart, recoverGroupNewPart, isGroupNewPartActive, waitForGroupNewPart, recoverMissingSession, restoreStepInput: restore, redriveInbox, isSwitchingPart: id => switches.has(id), isCheckingContext: id => checking.has(id) || condensing.has(id), isCompactingPart: id => condensing.has(id), isMovingInboxMessage: id => id !== undefined && movingInboxMessages.has(id), applyBotPreset, noteDefaultPresetPending, sessionTokens: session => tokensOf(session), switchJobs: () => switches.values(), clearAutoSwitchChain, clearToolHistoryRecovery })
 }
 
 export function partsRoutes(rt) {

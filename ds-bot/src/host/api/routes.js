@@ -1022,11 +1022,13 @@ export function createApiRoutes(rt, { auth, runs, sseClients, sseLeases } = {}) 
         assertPrincipalCurrent(principal)
         assertBotAccess(principal, bot.id)
         const mode = body.mode === 'task' ? 'task' : 'chat'
+        const sessionMode = body.session ?? body.sessionMode
         ;({ run, replayed } = await runs.startBotRun({
           principal,
           bot,
           text: body.text ?? '',
           mode,
+          sessionMode,
           title: body.title,
           attachments,
           idempotencyKey,

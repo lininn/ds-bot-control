@@ -2976,10 +2976,10 @@ export function install(rt) {
     } catch {}
   }
 
-  async function sendUser({ sessionId: ref, content, files = [], requestId: providedRequestId, callerSupplied = providedRequestId !== undefined, mode = 'queue', ownerComposer = false, checkFileDispatch, beforePrompt, dispatchSignal, fileReceipts }) {
+  async function sendUser({ sessionId: ref, content, files = [], requestId: providedRequestId, callerSupplied = providedRequestId !== undefined, mode = 'queue', ownerComposer = false, exactSession = false, checkFileDispatch, beforePrompt, dispatchSignal, fileReceipts }) {
     const requestId = providedRequestId ?? randomUUID()
     const beforeGroupPrompt = rt.prepareApiGroupPrompt?.(requestId)
-    const resolveTarget = () => resolveSendTarget(ref)
+    const resolveTarget = () => (exactSession ? ref : resolveSendTarget(ref))
     const sessionId = resolveTarget()
     const reconcileCommittedRoomRetry = async (sid) => {
       if (typeof sid !== 'string' || sid === '') return

@@ -82,6 +82,7 @@ export function createRunCoordinator(rt, auth) {
       tokenName: record.tokenName,
       target: record.target,
       mode: record.mode,
+      sessionMode: record.sessionMode ?? 'main',
       runStatus: record.status,
       createdAtMs: record.createdAtMs,
       startedAtMs: record.startedAtMs,
@@ -120,6 +121,7 @@ export function createRunCoordinator(rt, auth) {
         name: work.title ?? '',
       },
       mode: meta.mode ?? 'chat',
+      sessionMode: meta.sessionMode === 'ephemeral' ? 'ephemeral' : 'main',
       status,
       createdAtMs: typeof meta.createdAtMs === 'number' ? meta.createdAtMs : work.createdAt,
       startedAtMs: typeof meta.startedAtMs === 'number' ? meta.startedAtMs : work.startedAt,
@@ -833,6 +835,7 @@ export function createRunCoordinator(rt, auth) {
       runId: record.runId,
       target: { ...record.target },
       mode: record.mode,
+      sessionMode: record.sessionMode ?? 'main',
       status: record.status,
       createdAt: toIso(record.createdAtMs),
       startedAt: toIso(record.startedAtMs),
@@ -937,6 +940,12 @@ export function createRunCoordinator(rt, auth) {
     tracker.releaseSlot = null
 
     if (!tracker.withdrawPendingGroupPrompt) byRequestId.delete(tracker.requestId)
+    if (tracker.ephemeralSessionId && !tracker.ephemeralClosed) {
+      tracker.ephemeralClosed = true
+      const ephemeralSid = tracker.ephemeralSessionId
+      void rt.closeEphemeralSession?.(ephemeralSid)
+        ?.catch(err => rt.warn?.('ds-bot: ephemeral session %s cleanup failed: %s', ephemeralSid, err))
+    }
     syncRoomFeedTap()
     settlePersistedWork(run)
 
@@ -1900,7 +1909,7 @@ export function createRunCoordinator(rt, auth) {
     for (const attachment of attachments) attachment.release?.()
   }
 
-  async function sendChatPrompt(tracker, principal, text, attachments, requestSignal) {
+  async function sendChatPrompt(tracker, principal, text, attachments, requestSignal, { targetSessionId, exactSession = false } = {}) {
     const { run: record, uploadAbort } = tracker
     const dispatchSignal = requestSignal ? AbortSignal.any([requestSignal, uploadAbort.signal]) : uploadAbort.signal
     const checkFileDispatch = async () => {
@@ -1925,11 +1934,12 @@ export function createRunCoordinator(rt, auth) {
         }
       }
       const result = await rt.sendUser({
-        sessionId: record.target.id,
+        sessionId: targetSessionId ?? record.target.id,
         content,
         requestId: record.requestId,
         idempotencyKey: record.requestId,
         files,
+        exactSession,
         checkFileDispatch,
         dispatchSignal,
         fileReceipts: files.length > 0 ? (tracker.fileReceipts ??= new Map()) : undefined,
@@ -1963,15 +1973,25 @@ export function createRunCoordinator(rt, auth) {
     }
   }
 
-  async function startBotRun({ principal, bot, text, mode = 'chat', title, attachments = [], idempotencyKey, signal, acquireStreamLease }) {
+  async function startBotRun({ principal, bot, text, mode = 'chat', sessionMode, title, attachments = [], idempotencyKey, signal, acquireStreamLease }) {
     if (!writes()) throw Object.assign(new Error('Host is read-only'), { status: 503, code: 'bot/read-only' })
     if (mode === 'task') {
       throw Object.assign(
-        new Error('External API mode="task" was retired because per-Bot background task sessions were removed (#2808). Use mode="chat" instead.'),
+        new Error('External API mode="task" was retired because per-Bot background task sessions were removed (#2808). Use mode="chat" with session="ephemeral" for isolated runs.'),
         { status: 410, code: 'bot/unsupported' },
       )
     }
     const cleanMode = 'chat'
+    let cleanSessionMode = 'main'
+    if (sessionMode !== undefined && sessionMode !== null && sessionMode !== '') {
+      if (sessionMode !== 'main' && sessionMode !== 'ephemeral') {
+        throw Object.assign(new Error('session must be "main" or "ephemeral"'), { status: 400, code: 'api/invalid' })
+      }
+      cleanSessionMode = sessionMode
+    }
+    if (cleanSessionMode === 'ephemeral' && typeof rt.openEphemeralSession !== 'function') {
+      throw Object.assign(new Error('Ephemeral sessions are not supported on this host'), { status: 410, code: 'bot/unsupported' })
+    }
     const cleanText = String(text ?? '').trim()
     if (cleanText === '' && attachments.length === 0) {
       throw Object.assign(new Error('Message text or attachments required'), { status: 400, code: 'api/invalid' })
@@ -1990,7 +2010,7 @@ export function createRunCoordinator(rt, auth) {
       targetKind: 'bot',
       targetId: bot.id,
       idempotencyKey,
-      payload: { targetKind: 'bot', targetId: bot.id, mode: cleanMode, text: cleanText, title: title ?? null, attachments: attachments.map(a => a.fingerprint ?? a.id ?? a.name) },
+      payload: { targetKind: 'bot', targetId: bot.id, mode: cleanMode, ...(cleanSessionMode === 'ephemeral' ? { sessionMode: 'ephemeral' } : {}), text: cleanText, title: title ?? null, attachments: attachments.map(a => a.fingerprint ?? a.id ?? a.name) },
     })
     if (idemRecord.replay !== undefined) {
       for (const attachment of attachments) attachment.markConsumed?.()
@@ -2010,12 +2030,13 @@ export function createRunCoordinator(rt, auth) {
       tokenName: principal.name,
       target: { kind: 'bot', id: bot.id, name: bot.name },
       mode: cleanMode,
+      sessionMode: cleanSessionMode,
       status: 'queued',
       createdAtMs: now,
       startedAtMs: null,
       finishedAtMs: null,
-      sessionId: rt.chatOf(bot.id) ?? null,
-      partId: rt.chatOf(bot.id) ?? null,
+      sessionId: cleanSessionMode === 'ephemeral' ? null : (rt.chatOf(bot.id) ?? null),
+      partId: cleanSessionMode === 'ephemeral' ? null : (rt.chatOf(bot.id) ?? null),
       taskId: null,
       output: { text: '', truncated: false, fullFileRef: null, messages: [], deliverables: [] },
       pendingAction: null,
@@ -2073,6 +2094,14 @@ export function createRunCoordinator(rt, auth) {
         record.startedAtMs = Date.now()
         tracker.sessions.add(started.sessionId)
         emitRunEvent(tracker, 'run.started', { sessionId: started.sessionId, partId: started.sessionId, taskId: started.id })
+      } else if (cleanSessionMode === 'ephemeral') {
+        const ephemeralSid = await rt.openEphemeralSession(bot, runId)
+        tracker.ephemeralSessionId = ephemeralSid
+        tracker.sessions.add(ephemeralSid)
+        record.sessionId = ephemeralSid
+        record.partId = ephemeralSid
+        syncWorkMeta(record)
+        await sendChatPrompt(tracker, principal, cleanText, attachments, signal, { targetSessionId: ephemeralSid, exactSession: true })
       } else {
         await sendChatPrompt(tracker, principal, cleanText, attachments, signal)
         const afterSid = rt.chatOf(bot.id)
@@ -2519,6 +2548,9 @@ export function createRunCoordinator(rt, auth) {
       }
     } else if (record.mode === 'task' && record.taskId) {
       await rt.stopTask?.(record.target.id, record.taskId, 'cancelled via API')
+    } else if (record.sessionMode === 'ephemeral' && record.sessionId) {
+      if (tracker !== undefined) tracker.ephemeralClosed = true
+      await rt.closeEphemeralSession?.(record.sessionId)
     } else {
       await rt.stopChat?.(record.target.id)
     }
