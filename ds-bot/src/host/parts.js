@@ -7782,11 +7782,13 @@ export function install(rt) {
     const run = (async () => {
       const lostId = rt.chatOf(bot.id)
       if (switches.has(lostId)) throw Object.assign(new Error('This conversation is already moving to a new part'), { code: 'bot/busy' })
+      let sourceCorrupt = false
       try {
         await rt.resolveAgent(lostId)
         if (rt.botOf(bot.id) !== bot || rt.chatOf(bot.id) !== lostId) {
           return { sessionId: rt.chatOf(bot.id), recovered: false }
         }
+        rt.clearCorruptSession?.(lostId)
         if (bot.sessionMissing === lostId) {
           delete bot.sessionMissing
           if (!readOnly()) await rt.save()
@@ -7797,7 +7799,10 @@ export function install(rt) {
         }
         return { sessionId: lostId, recovered: false }
       } catch (error) {
-        if (!isMissingSessionError(error)) throw error
+        sourceCorrupt = error?.code === 'SESSION_QUERY_CORRUPT_SESSION'
+          || isCorruptSessionError(error)
+          || rt.isCorruptSessionError?.(error) === true
+        if (!isMissingSessionError(error) && !sourceCorrupt) throw error
       }
       if (readOnly()) throw Object.assign(new Error('DS Bot is read-only in this window'), { code: 'bot/read-only' })
       if (rt.botOf(bot.id) !== bot || rt.chatOf(bot.id) !== lostId) {
@@ -7824,10 +7829,15 @@ export function install(rt) {
         delete bot.failures[lostId]
         if (Object.keys(bot.failures).length === 0) delete bot.failures
       }
+      if (bot.blocked?.roomId === undefined && bot.blocked?.sessionId === lostId) delete bot.blocked
       // Record durable recovery lineage before dropping `lostId` from `chatOwners` and
       // before `rt.save()`, so an in-flight `flushSilentNotes(lostId)` cannot discard
       // buffered notes and a crash after `rt.save()` still resolves `lostId -> freshId`.
-      state.switching[lostId] = { botId: bot.id, missing: true }
+      state.switching[lostId] = {
+        botId: bot.id,
+        missing: true,
+        ...(sourceCorrupt ? { sourceCorrupt: true } : {}),
+      }
       rt.chatOwners.set(freshId, bot.id)
       rt.chatOwners.delete(lostId)
       if (state.questions?.[lostId] !== undefined) {
@@ -7848,6 +7858,7 @@ export function install(rt) {
       // moving or removing silent notes from `lostId`, so a crash before `rt.save()`
       // never strands persisted silent notes under an unowned `freshId`.
       await rt.save({ required: true })
+      rt.clearCorruptSession?.(lostId)
       try {
         const existingDb = typeof rt.existingCoordDb === 'function' ? rt.existingCoordDb() : rt.coordDb
         if (existingDb && !existingDb.readonly && !existingDb.isClosed?.()) {

@@ -27,6 +27,8 @@ import { sideAppRoutes } from './side-app.js'
 import { localAgentAccountRoutes } from './local-agents/index.js'
 import { xaiPlanRoutes } from './xai-plan.js'
 import { scheduleScriptRoutes } from './script-schedules.js'
+import { REMOTE_CORRUPT_SESSION_MESSAGE } from '../shared/session-corruption.js'
+import { sessionRecoveryRoutes } from './session-recovery.js'
 import { inboxRoutes } from './inbox.js'
 
 // Remaining inline `switch (endpoint)` cases in `handle()` below. Kept in exact parity with
@@ -745,6 +747,8 @@ export function install(rt) {
       // Side App opens no window has claimed yet. An open appears when a tool call ends,
       // with no revision bump, so it rides on the live fields.
       sideAppOpens: rt.sideAppOpensView?.() ?? {},
+      // Local-only quarantine records for corrupt v4 session logs (stripped from remoteLive).
+      corruptSessions: rt.corruptSessionsView?.() ?? {},
     })
   }
   // The live fields' sources are spread across the host with no single change
@@ -811,6 +815,7 @@ export function install(rt) {
   registerChannelRoutes('parts', partsRoutes(rt))
   registerChannelRoutes('script-schedules', scheduleScriptRoutes(rt))
   registerChannelRoutes('inbox', inboxRoutes(rt))
+  registerChannelRoutes('session-recovery', sessionRecoveryRoutes(rt))
   registerChannelRoutes('rooms', {
     'new-room-conversation': {
       handler: async ({ body }) => {
@@ -1136,7 +1141,7 @@ export function install(rt) {
           await rt.prepareStateCatalog()
           await rt.loadSecrets()
           const answer = liveAnswer()
-          const { api: _, telemetryPrompt: _tp, releaseNotes: _rn, userQuestions: _uq, sessionQueues: _sq, sideAppOpens: _sao, ...remoteLive } = answer.value
+          const { api: _, telemetryPrompt: _tp, releaseNotes: _rn, userQuestions: _uq, sessionQueues: _sq, sideAppOpens: _sao, corruptSessions: _cs, ...remoteLive } = answer.value
           const liveValue = remote
             ? {
               ...remoteLive,
@@ -2240,6 +2245,9 @@ export function install(rt) {
           return fail(`Unknown endpoint ${endpoint}`, 'bot/not-found')
       }
     } catch (error) {
+      if (remote && (error?.corruptSession !== undefined || error?.code === 'bot/session-corrupt' || rt.isCorruptSessionError?.(error))) {
+        return fail(REMOTE_CORRUPT_SESSION_MESSAGE, 'bot/session-corrupt', {})
+      }
       const code = errorCode(error)
       const message = error?.message ?? String(error)
       const details = error?.details && typeof error.details === 'object' ? error.details : {}
