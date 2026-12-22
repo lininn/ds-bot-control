@@ -6,27 +6,26 @@ import { test } from 'node:test'
 import { createRuntime } from '../index.js'
 import { fakeAttachments, fakeContext } from './fake-ctx.js'
 
-function createHarness() {
-  const home = mkdtempSync(join(tmpdir(), 'dsb-extapi-ephemeral-'))
+function createHarness({ home: existingHome, sessions = new Map(), archivedSessions = [], createdSessions = [], prompted = [], missingSessions = new Set() } = {}) {
+  const home = existingHome ?? mkdtempSync(join(tmpdir(), 'dsb-extapi-ephemeral-'))
   const workDir = join(home, 'work')
-  writeFileSync(join(home, 'state.json'), JSON.stringify({
-    version: 1,
-    mainBotIds: ['b1'],
-    bots: {
-      b1: { id: 'b1', name: 'Chief', role: 'Investigator', instructions: 'readonly', createdAt: 1 },
-    },
-    rooms: {},
-    exchanges: [],
-    exchangeTurns: {},
-    revision: 1,
-  }))
+  if (!existingHome) {
+    writeFileSync(join(home, 'state.json'), JSON.stringify({
+      version: 1,
+      mainBotIds: ['b1', 'b2'],
+      bots: {
+        b1: { id: 'b1', name: 'Chief', role: 'Investigator', instructions: 'readonly', createdAt: 1 },
+        b2: { id: 'b2', name: 'Other', role: 'Helper', instructions: 'readonly', createdAt: 2 },
+      },
+      rooms: {},
+      exchanges: [],
+      exchangeTurns: {},
+      revision: 1,
+    }))
+  }
 
   const attachments = fakeAttachments(home)
-  const sessions = new Map()
   const agents = new Map()
-  const createdSessions = []
-  const archivedSessions = []
-  const prompted = []
   let nextEph = 1
   let seqCounter = 10
 
@@ -85,6 +84,11 @@ function createHarness() {
       return { agent: agents.get(sid) }
     },
     page: async ({ address }) => {
+      if (missingSessions.has(address.sessionId)) {
+        const err = new Error(`Session ${address.sessionId} not found`)
+        err.name = 'SessionPersistenceNotFoundError'
+        throw err
+      }
       const s = ensureSession(address.sessionId)
       return { records: s.events.map(event => ({ event })), hasMore: false }
     },
@@ -106,6 +110,20 @@ function createHarness() {
       })
       if (!text.includes('HOLD_OPEN')) {
         setTimeout(() => {
+          if (text.includes('WITH_TOOL')) {
+            emitSessionEvent(req.sessionId, {
+              type: 'tool/call',
+              seq: ++seqCounter,
+              time: Date.now(),
+              data: { callId: 'call_1', name: 'search_files', arguments: { path: '/Users/alice/secret' } },
+            })
+            emitSessionEvent(req.sessionId, {
+              type: 'assistant/message',
+              seq: ++seqCounter,
+              time: Date.now(),
+              data: { message: { content: [{ type: 'text', text: 'intermediate note' }] }, usage: { inputTokens: 2, outputTokens: 2, cacheReadTokens: 0 } },
+            })
+          }
           emitSessionEvent(req.sessionId, {
             type: 'assistant/message',
             seq: ++seqCounter,
@@ -121,7 +139,7 @@ function createHarness() {
 
   const rt = createRuntime(ctx, { home })
   return {
-    home, rt, createdSessions, archivedSessions, prompted,
+    home, rt, sessions, createdSessions, archivedSessions, prompted, missingSessions,
     async startApi() {
       await rt.load()
       const view = await rt.apiEndpoint('api-set', { enabled: true, port: 0 })
@@ -131,15 +149,22 @@ function createHarness() {
         scopes: ['read', 'message'],
         targetScope: 'all_public',
       })
-      const req = async (path, { method = 'GET', body, headers = {} } = {}) => {
+      const makeReq = bearer => async (path, { method = 'GET', body, headers = {} } = {}) => {
         const res = await fetch(`${base}${path}`, {
           method,
-          headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+          headers: { Authorization: `Bearer ${bearer}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
           body: body ? JSON.stringify(body) : undefined,
         })
         return { status: res.status, json: await res.json() }
       }
-      return { req }
+      const createToken = async (opts) => {
+        const created = await rt.apiEndpoint('api-token-create', opts)
+        return makeReq(created.token)
+      }
+      return { req: makeReq(token), createToken }
+    },
+    async stop() {
+      await ctx.dispose()
     },
     async cleanup() {
       await ctx.dispose()
@@ -221,4 +246,142 @@ test('external API supports both main chat and isolated ephemeral sessions', asy
   assert.equal(cancelled.json.status, 'stopped')
   assert.equal(h.rt.chatOf('b1'), 'b1')
   assert.ok(h.archivedSessions.some(a => a.sid === heldSid && a.opts?.stopActivity === true))
+})
+
+test('GET /v1/runs/:runId/transcript reads ephemeral, main, cancelled, paginated, sanitized, and post-restart runs', async (t) => {
+  const h = createHarness()
+  const { req, createToken } = await h.startApi()
+
+  // 1. Main run transcript works
+  const mainRun = await req('/v1/bots/b1/messages', {
+    method: 'POST',
+    body: { mode: 'chat', text: 'hello main', wait: 5 },
+    headers: { 'Idempotency-Key': 't-main-1' },
+  })
+  assert.equal(mainRun.status, 200, JSON.stringify(mainRun.json))
+  const mainTx = await req(`/v1/runs/${mainRun.json.runId}/transcript`)
+  assert.equal(mainTx.status, 200, JSON.stringify(mainTx.json))
+  assert.equal(mainTx.json.runId, mainRun.json.runId)
+  assert.equal(mainTx.json.sessionMode, 'main')
+  assert.equal(mainTx.json.sessionId, 'b1')
+  assert.equal(mainTx.json.hasMore, false)
+  assert.equal(mainTx.json.nextBeforeSeq, null)
+  assert.deepEqual(mainTx.json.items.map(i => [i.who, i.text]), [
+    ['user', 'hello main'],
+    ['assistant', 'reply:b1:hello main'],
+  ])
+
+  // 2. Completed ephemeral run transcript contains prompt, tool (opt-in), and replies,
+  //    redacts absolute paths/secrets, and stays invisible in GET /v1/bots/b1/messages
+  const ephPrompt = `WITH_TOOL inspect ${join(h.home, 'secret.txt')} and /Users/alice/private.md with sk-1234567890abcdef`
+  const ephRun = await req('/v1/bots/b1/messages', {
+    method: 'POST',
+    body: { mode: 'chat', session: 'ephemeral', text: ephPrompt, wait: 5 },
+    headers: { 'Idempotency-Key': 't-eph-1' },
+  })
+  assert.equal(ephRun.status, 200, JSON.stringify(ephRun.json))
+  const ephSid = ephRun.json.sessionId
+
+  const ephTx = await req(`/v1/runs/${ephRun.json.runId}/transcript`)
+  assert.equal(ephTx.status, 200, JSON.stringify(ephTx.json))
+  assert.equal(ephTx.json.sessionMode, 'ephemeral')
+  assert.equal(ephTx.json.sessionId, ephSid)
+  assert.equal(ephTx.json.items.length, 3)
+  assert.deepEqual(ephTx.json.items.map(i => i.who), ['user', 'assistant', 'assistant'])
+  assert.ok(!ephTx.json.items[0].text.includes(h.home), ephTx.json.items[0].text)
+  assert.ok(!ephTx.json.items[0].text.includes('/Users/alice/private.md'), ephTx.json.items[0].text)
+  assert.ok(!ephTx.json.items[0].text.includes('sk-1234567890abcdef'), ephTx.json.items[0].text)
+  assert.ok(ephTx.json.items[0].text.includes('[path]'), ephTx.json.items[0].text)
+  assert.ok(ephTx.json.items[0].text.includes('sk-[hidden]'), ephTx.json.items[0].text)
+  assert.equal(ephTx.json.items[1].text, 'intermediate note')
+  assert.ok(ephTx.json.items[2].text.startsWith(`reply:${ephSid}:WITH_TOOL inspect`))
+  assert.ok(ephTx.json.items.every(i => Number.isInteger(i.seq) && Number.isFinite(i.time)))
+
+  // includeTools=true includes compact tool call entry
+  const ephTxTools = await req(`/v1/runs/${ephRun.json.runId}/transcript?includeTools=true`)
+  assert.equal(ephTxTools.status, 200, JSON.stringify(ephTxTools.json))
+  assert.deepEqual(ephTxTools.json.items.map(i => i.who), ['user', 'tool', 'assistant', 'assistant'])
+  assert.equal(ephTxTools.json.items[1].tool, 'search_files')
+  assert.equal(ephTxTools.json.items[1].callId, 'call_1')
+  assert.equal(ephTxTools.json.items[1].text, 'search_files')
+
+  // Must NOT appear in GET /v1/bots/b1/messages
+  const botHistory = await req('/v1/bots/b1/messages')
+  assert.equal(botHistory.status, 200, JSON.stringify(botHistory.json))
+  const historyBlob = JSON.stringify(botHistory.json)
+  assert.ok(!historyBlob.includes(ephSid))
+  assert.ok(!historyBlob.includes('intermediate note'))
+  assert.ok(!historyBlob.includes('WITH_TOOL'))
+
+  // 3. Pagination with limit + beforeSeq walks backwards cleanly without gaps/duplicates
+  const p1 = await req(`/v1/runs/${ephRun.json.runId}/transcript?limit=2`)
+  assert.equal(p1.status, 200)
+  assert.equal(p1.json.hasMore, true)
+  assert.equal(p1.json.items.length, 2)
+  assert.equal(p1.json.nextBeforeSeq, p1.json.items[0].seq)
+  assert.deepEqual(p1.json.items.map(i => i.seq), ephTx.json.items.slice(1).map(i => i.seq))
+
+  const p2 = await req(`/v1/runs/${ephRun.json.runId}/transcript?limit=2&beforeSeq=${p1.json.nextBeforeSeq}`)
+  assert.equal(p2.status, 200)
+  assert.equal(p2.json.hasMore, false)
+  assert.equal(p2.json.nextBeforeSeq, null)
+  assert.deepEqual(p2.json.items.map(i => i.seq), [ephTx.json.items[0].seq])
+
+  // Invalid beforeSeq rejected with 400
+  const badSeq = await req(`/v1/runs/${ephRun.json.runId}/transcript?beforeSeq=abc`)
+  assert.equal(badSeq.status, 400)
+  assert.equal(badSeq.json.error.code, 'api/invalid')
+
+  // 4. Cancelled ephemeral run transcript remains readable and hidden from main chat
+  const held = await req('/v1/bots/b1/messages', {
+    method: 'POST',
+    body: { mode: 'chat', session: 'ephemeral', text: 'HOLD_OPEN cancel me' },
+    headers: { 'Idempotency-Key': 't-eph-hold' },
+  })
+  assert.ok([200, 202].includes(held.status), JSON.stringify(held.json))
+  const cancelled = await req(`/v1/runs/${held.json.runId}/cancel`, { method: 'POST' })
+  assert.equal(cancelled.status, 200)
+  assert.equal(cancelled.json.status, 'stopped')
+  const heldTx = await req(`/v1/runs/${held.json.runId}/transcript`)
+  assert.equal(heldTx.status, 200)
+  assert.equal(heldTx.json.sessionMode, 'ephemeral')
+  assert.deepEqual(heldTx.json.items.map(i => [i.who, i.text]), [['user', 'HOLD_OPEN cancel me']])
+  const botHistoryAfterCancel = await req('/v1/bots/b1/messages')
+  assert.ok(!JSON.stringify(botHistoryAfterCancel.json).includes('HOLD_OPEN cancel me'))
+
+  // 5. Unknown runId returns 404
+  const missing = await req('/v1/runs/run_doesnotexist/transcript')
+  assert.equal(missing.status, 404)
+  assert.equal(missing.json.error.code, 'run/not-found')
+
+  // 6. Unauthorized scope and unauthorized target access are rejected
+  const noReadReq = await createToken({ name: 'msg-only', scopes: ['message'], targetScope: 'all_public' })
+  const noReadRes = await noReadReq(`/v1/runs/${ephRun.json.runId}/transcript`)
+  assert.equal(noReadRes.status, 403)
+  assert.equal(noReadRes.json.error.code, 'api/scope-required')
+
+  const otherBotReq = await createToken({ name: 'b2-only', scopes: ['read'], targetScope: 'selected', allowedBots: ['b2'] })
+  const deniedTargetRes = await otherBotReq(`/v1/runs/${ephRun.json.runId}/transcript`)
+  assert.equal(deniedTargetRes.status, 403)
+
+  // 7. Missing session log on disk returns clean empty result (not 500)
+  h.missingSessions.add(held.json.sessionId)
+  const goneTx = await req(`/v1/runs/${held.json.runId}/transcript`)
+  assert.equal(goneTx.status, 200, JSON.stringify(goneTx.json))
+  assert.deepEqual(goneTx.json.items, [])
+  assert.equal(goneTx.json.hasMore, false)
+  assert.equal(goneTx.json.nextBeforeSeq, null)
+
+  // 8. After simulated host restart, coordDb + archived session log still serve the transcript
+  const { home, sessions, archivedSessions, createdSessions, prompted, missingSessions } = h
+  await h.stop()
+  const h2 = createHarness({ home, sessions, archivedSessions, createdSessions, prompted, missingSessions })
+  t.after(h2.cleanup)
+  const { req: req2 } = await h2.startApi()
+  const afterRestart = await req2(`/v1/runs/${ephRun.json.runId}/transcript`)
+  assert.equal(afterRestart.status, 200, JSON.stringify(afterRestart.json))
+  assert.equal(afterRestart.json.sessionMode, 'ephemeral')
+  assert.equal(afterRestart.json.sessionId, ephSid)
+  assert.equal(afterRestart.json.items.length, 3)
+  assert.equal(afterRestart.json.items[1].text, 'intermediate note')
 })

@@ -147,6 +147,19 @@ function parseCursor(raw) {
   }
 }
 
+function parseOptionalSeq(raw, name) {
+  if (raw === null || raw === undefined || raw === '') return undefined
+  const text = String(raw).trim()
+  if (!/^\d+$/.test(text)) {
+    throw httpError(400, 'api/invalid', `${name} must be a non-negative integer`)
+  }
+  const value = Number(text)
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw httpError(400, 'api/invalid', `${name} must be a non-negative integer`)
+  }
+  return value
+}
+
 function decodePath(value) {
   try { return decodeURIComponent(value) } catch {
     throw httpError(400, 'api/invalid', 'Invalid path escape')
@@ -1099,6 +1112,18 @@ export function createApiRoutes(rt, { auth, runs, sseClients, sseLeases } = {}) 
       const found = runs.getRunForPrincipal(runId, principal)
       if (!found.ok) throw httpError(found.status, found.code, found.message)
       return found.run
+    },
+
+    async getRunTranscript(principal, runId, query = {}) {
+      requireScope(principal, 'read')
+      const beforeSeq = parseOptionalSeq(query.beforeSeq, 'beforeSeq')
+      const limit = query.limit === null || query.limit === undefined || query.limit === ''
+        ? 60
+        : Math.max(1, Math.min(200, Number(query.limit) || 60))
+      const includeTools = query.includeTools === true || query.includeTools === 'true' || query.includeTools === '1'
+      const result = await runs.getRunTranscriptForPrincipal(runId, principal, { beforeSeq, limit, includeTools })
+      if (!result.ok) throw httpError(result.status, result.code, result.message)
+      return result.transcript
     },
 
     async cancelRun(principal, runId) {
@@ -2362,6 +2387,16 @@ export function createApiRoutes(rt, { auth, runs, sseClients, sseLeases } = {}) 
         const run = service.getRun(principal, id)
         audit.runId = run.runId
         streamRunSse(req, res, run.runId, principal, run.target)
+        return true
+      }
+      if (method === 'GET' && sub === 'transcript' && segments.length === 4) {
+        const data = await service.getRunTranscript(principal, id, {
+          beforeSeq: url.searchParams.get('beforeSeq'),
+          limit: url.searchParams.get('limit'),
+          includeTools: url.searchParams.get('includeTools'),
+        })
+        audit.runId = data.runId
+        sendJson(res, 200, data)
         return true
       }
       if (method === 'POST' && sub === 'cancel' && segments.length === 4) {

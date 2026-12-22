@@ -8,9 +8,11 @@ import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { validateViewAnswer } from '../../deep-view/core.js'
-import { HANDOFF_ACK, REPLY_KIND } from '../constants.js'
-import { viewReply } from '../parts.js'
+import { HANDOFF_ACK, HISTORY_PAGES_MAX, HISTORY_TIMEOUT_MS, REPLY_KIND } from '../constants.js'
+import { cleanText } from '../diagnostics.js'
+import { historyEntry, viewReply } from '../parts.js'
 import { textOf } from '../text.js'
+import { isMissingSessionError } from '../threads.js'
 import { turnFailure } from '../turns.js'
 import { usageChunk } from '../usage.js'
 import { sanitizeRunError } from './routes.js'
@@ -2347,6 +2349,101 @@ export function createRunCoordinator(rt, auth) {
     return { ok: true, run: toPublicView(record), record }
   }
 
+  function sanitizeTranscriptText(text, { sessionId, isGroup = false, maxLength = Infinity } = {}) {
+    if (typeof text !== 'string' || text === '') return ''
+    const redacted = isGroup && typeof rt.redactGroupVault === 'function'
+      ? rt.redactGroupVault(sessionId, text)
+      : text
+    return cleanText(redacted, {
+      paths: rt.home ? [rt.home] : [],
+      maxLength,
+    })
+  }
+
+  // Reads a Run's Session transcript directly from the Session log via
+  // `rt.eventsBackwards` (works for active, archived, ephemeral, main, and
+  // post-restart runs without touching chat lists, ownership, or chat-index).
+  async function getRunTranscriptForPrincipal(runId, principal, { beforeSeq, limit = 60, includeTools = false, signal } = {}) {
+    const found = getRunForPrincipal(runId, principal)
+    if (!found.ok) return found
+    const { record } = found
+    const sessionId = record.sessionId ?? null
+    const sessionMode = record.sessionMode ?? 'main'
+    const isGroup = record.target.kind === 'group'
+    const cap = Math.max(1, Math.min(200, Number(limit) || 60))
+    const empty = () => ({
+      runId: record.runId,
+      sessionId,
+      sessionMode,
+      items: [],
+      hasMore: false,
+      nextBeforeSeq: null,
+    })
+    if (!sessionId || (beforeSeq !== undefined && beforeSeq <= 0)) {
+      return { ok: true, transcript: empty() }
+    }
+    if (typeof rt.eventsBackwards !== 'function') {
+      return { ok: true, transcript: empty() }
+    }
+    const maxSeq = beforeSeq !== undefined ? beforeSeq - 1 : undefined
+    const read = { complete: false, capped: false }
+    const collected = []
+    const readSignal = signal ?? AbortSignal.timeout(HISTORY_TIMEOUT_MS)
+    try {
+      for await (const event of rt.eventsBackwards(sessionId, readSignal, HISTORY_PAGES_MAX, read, maxSeq)) {
+        if (!event || typeof event !== 'object') continue
+        const seq = Number.isInteger(event.seq) ? event.seq : null
+        const time = Number.isFinite(event.time) ? event.time : null
+        const entry = historyEntry(event, isGroup)
+        if (entry !== undefined) {
+          if (entry.text === '' || (event.type === 'assistant/message' && entry.text === HANDOFF_ACK)) continue
+          const text = sanitizeTranscriptText(entry.text, { sessionId, isGroup })
+          if (text === '') continue
+          collected.push({
+            seq,
+            time,
+            who: entry.answer ? 'assistant' : (entry.who ?? 'user'),
+            text,
+          })
+        } else if (includeTools && (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start')) {
+          const name = typeof event.data?.name === 'string' ? event.data.name : ''
+          if (name === '') continue
+          const callId = typeof event.data?.callId === 'string' && event.data.callId !== '' ? event.data.callId : undefined
+          collected.push({
+            seq,
+            time,
+            who: 'tool',
+            tool: name,
+            ...(callId ? { callId } : {}),
+            text: sanitizeTranscriptText(name, { sessionId, isGroup, maxLength: 240 }),
+          })
+        }
+        if (collected.length > cap) break
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      if (isMissingSessionError(error) || error?.name === 'SessionPersistenceNotFoundError' || error?.code === 'ENOENT') {
+        return { ok: true, transcript: empty() }
+      }
+      throw error
+    }
+    const hasMore = collected.length > cap || read.capped === true
+    const items = collected.slice(0, cap).reverse()
+    const firstSeq = items[0]?.seq
+    const nextBeforeSeq = hasMore && Number.isInteger(firstSeq) ? firstSeq : null
+    return {
+      ok: true,
+      transcript: {
+        runId: record.runId,
+        sessionId,
+        sessionMode,
+        items,
+        hasMore,
+        nextBeforeSeq,
+      },
+    }
+  }
+
   function listRunsForPrincipal(principal, { limit = 50, targetId, status } = {}) {
     const cap = Math.max(1, Math.min(200, Number(limit) || 50))
     const list = []
@@ -2745,6 +2842,7 @@ export function createRunCoordinator(rt, auth) {
     startBotRun,
     startGroupRun,
     getRunForPrincipal,
+    getRunTranscriptForPrincipal,
     listRunsForPrincipal,
     waitForRun,
     subscribeRun,
