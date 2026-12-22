@@ -782,10 +782,10 @@ export interface HostRuntime {
   inData: any
   /** @owner src/host/agents.js */
   indexAgents: any
-  /** @owner src/host/session-recovery.js */
-  inspectCorruptSession: any
   /** @owner src/host/schedules.js */
   inScheduledCheck: any
+  /** @owner src/host/session-recovery.js */
+  inspectCorruptSession: any
   /** @owner src/host/session-pool.js */
   inspectSession: any
   /** @owner index.js */
