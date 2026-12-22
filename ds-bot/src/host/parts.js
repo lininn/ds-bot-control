@@ -3153,7 +3153,11 @@ export function install(rt) {
   // The plugin's own fiber is disposed (a reload, or DSH closing): every service
   // lookup fails with the same inactive-context error, and logging through rt.warn
   // would fail the same way, so an unloaded failure is noted once at info instead.
-  const unloaded = error => ctx.fiber?.uid === null || /in inactive context/.test(String(error?.message ?? error))
+  let disposed = false
+  const unloaded = error => disposed
+    || ctx.fiber?.uid === null
+    || error?.code === 'plugin/disposed'
+    || /in inactive context|Plugin context is inactive/.test(String(error?.message ?? error))
   const noteInfo = (template, ...args) => { try { ctx.logger.info(template, ...args) } catch {} }
 
   // A message's inbox boundary, the same one forward() delivers it to.
@@ -6233,10 +6237,10 @@ export function install(rt) {
     const timer = setTimeout(() => void heldBack().catch(error => rt.warn('ds-bot: handing on input kept in earlier parts failed: %s', error)), RESUME_DELAY_MS)
     timer.unref?.()
     return () => {
+      disposed = true
       clearTimeout(timer)
       clearTimeout(heldRetryTimer)
       heldRetryTimer = undefined
-      handoffClaimedTargets.clear()
       return disposeChatTails()
     }
   }, 'ds-bot: hand on input kept in earlier parts')
