@@ -115,7 +115,7 @@ function createHarness({ home: existingHome, sessions = new Map(), archivedSessi
               type: 'tool/call',
               seq: ++seqCounter,
               time: Date.now(),
-              data: { callId: 'call_1', name: 'search_files', arguments: { path: '/Users/alice/secret' } },
+              data: { callId: 'call_1', name: 'search_files', arguments: { path: '/home/user/secret' } },
             })
             emitSessionEvent(req.sessionId, {
               type: 'assistant/message',
@@ -273,7 +273,7 @@ test('GET /v1/runs/:runId/transcript reads ephemeral, main, cancelled, paginated
 
   // 2. Completed ephemeral run transcript contains prompt, tool (opt-in), and replies,
   //    redacts absolute paths/secrets, and stays invisible in GET /v1/bots/b1/messages
-  const ephPrompt = `WITH_TOOL inspect ${join(h.home, 'secret.txt')} and /Users/alice/private.md with sk-1234567890abcdef`
+  const ephPrompt = `WITH_TOOL inspect ${join(h.home, 'secret.txt')} and /home/user/private.md with sk-1234567890abcdef`
   const ephRun = await req('/v1/bots/b1/messages', {
     method: 'POST',
     body: { mode: 'chat', session: 'ephemeral', text: ephPrompt, wait: 5 },
@@ -289,7 +289,7 @@ test('GET /v1/runs/:runId/transcript reads ephemeral, main, cancelled, paginated
   assert.equal(ephTx.json.items.length, 3)
   assert.deepEqual(ephTx.json.items.map(i => i.who), ['user', 'assistant', 'assistant'])
   assert.ok(!ephTx.json.items[0].text.includes(h.home), ephTx.json.items[0].text)
-  assert.ok(!ephTx.json.items[0].text.includes('/Users/alice/private.md'), ephTx.json.items[0].text)
+  assert.ok(!ephTx.json.items[0].text.includes('/home/user/private.md'), ephTx.json.items[0].text)
   assert.ok(!ephTx.json.items[0].text.includes('sk-1234567890abcdef'), ephTx.json.items[0].text)
   assert.ok(ephTx.json.items[0].text.includes('[path]'), ephTx.json.items[0].text)
   assert.ok(ephTx.json.items[0].text.includes('sk-[hidden]'), ephTx.json.items[0].text)

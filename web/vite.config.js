@@ -54,7 +54,7 @@ export default defineConfig({
     alias: {
       '@xterm/xterm/css/xterm.css': fileURLToPath(import.meta.resolve('@xterm/xterm/css/xterm.css')),
     },
-    dedupe: ['@dagrejs/dagre', '@xyflow/react', 'jsonrepair', 'mafs', 'maplibre-gl', 'qrcode-generator', 'react', 'react-dom', 'react-markdown', 'remark-gfm', 'remark-math'],
+    dedupe: ['@dagrejs/dagre', '@xyflow/react', 'jsonrepair', 'mafs', 'maplibre-gl', 'qrcode-generator', 'react', 'react-dom', 'react-markdown', 'remark-gfm', 'remark-math', 'highlight.js', 'hast-util-to-jsx-runtime', 'html-url-attributes', 'katex', 'micromark', 'micromark-core-commonmark', 'micromark-util-character', 'micromark-util-classify-character', 'micromark-util-symbol', 'remark-parse', 'remark-rehype', 'unified', 'unist-util-visit', 'vfile'],
   },
   // The reused sources are in ../app and ../ds-bot; the dev server must read them.
   server: { fs: { allow: ['..'] } },
