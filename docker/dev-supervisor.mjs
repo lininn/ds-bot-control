@@ -64,8 +64,8 @@ const linkProfile = () => {
   if (!existsSync(backupPath)) {
     writeFileSync(backupPath, readFileSync(manifestPath, 'utf8'))
     log('kept the release profile manifest as package.json.release')
-    const installed = join(PROFILE, 'node_modules', 'ds-bot')
-    if (existsSync(installed)) renameSync(installed, join(PROFILE, 'ds-bot.release'))
+    const installed = join(PROFILE, 'node_modules', '@lininn', 'ds-bot')
+    if (existsSync(installed)) renameSync(installed, join(PROFILE, '@lininn-ds-bot.release'))
   }
   const lockPath = join(PROFILE, 'pnpm-lock.yaml')
   const lockBackupPath = join(PROFILE, 'pnpm-lock.yaml.release')
@@ -73,13 +73,13 @@ const linkProfile = () => {
     writeFileSync(lockBackupPath, readFileSync(lockPath, 'utf8'))
   }
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  manifest.dependencies = { ...manifest.dependencies, 'ds-bot': `link:${PLUGIN}` }
+  manifest.dependencies = { ...manifest.dependencies, '@lininn/ds-bot': `link:${PLUGIN}` }
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
 }
 
 const installProfile = async () => {
   log('linking the plugin into the mounted checkout')
-  const installed = join(PROFILE, 'node_modules', 'ds-bot')
+  const installed = join(PROFILE, 'node_modules', '@lininn', 'ds-bot')
   mkdirSync(dirname(installed), { recursive: true })
   rmSync(installed, { recursive: true, force: true })
   symlinkSync(PLUGIN, installed, 'dir')

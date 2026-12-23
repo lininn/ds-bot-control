@@ -121,11 +121,11 @@ try {
   await waitFor('the initial follow-up build', () => builds() >= 2)
   await waitFor('the source watcher', () => logs().includes('[ds-bot-dev] watching /app/ds-bot'))
   console.log('PASS: an edit during the initial build triggers a follow-up build')
-  const linked = docker(['exec', name, 'readlink', '-f', '/data/profiles/web/node_modules/ds-bot']).stdout.trim()
+  const linked = docker(['exec', name, 'readlink', '-f', '/data/profiles/web/node_modules/@lininn/ds-bot']).stdout.trim()
   assert.equal(linked, '/app/ds-bot')
   docker(['exec', name, 'test', '-f', '/data/profiles/web/package.json.release'])
   docker(['exec', name, 'test', '-f', '/data/profiles/web/pnpm-lock.yaml.release'])
-  docker(['exec', name, 'test', '-d', '/data/profiles/web/ds-bot.release'])
+  docker(['exec', name, 'test', '-d', '/data/profiles/web/@lininn-ds-bot.release'])
   await waitFor('the fresh web server', httpReady())
   docker(['exec', name, 'test', '-f', '/data/profiles/web/node_modules/left-pad/index.js'])
   console.log('PASS: development startup preserves a local plugin whose original archive is absent')
@@ -212,16 +212,16 @@ try {
   `
   await waitFor('the release web server with its restored plugin', () => docker(['exec', releaseName, 'node', '--input-type=module', '-e', releaseProbe], { allowFailure: true }).status === 0)
   docker(['exec', releaseName, 'sh', '-eu', '-c', `
-    test ! -L /data/profiles/web/node_modules/ds-bot
-    test -f /data/profiles/web/node_modules/ds-bot/index.js
-    test -f /data/profiles/web/node_modules/ds-bot/src/deep-view/core.js
+    test ! -L /data/profiles/web/node_modules/@lininn/ds-bot
+    test -f /data/profiles/web/node_modules/@lininn/ds-bot/index.js
+    test -f /data/profiles/web/node_modules/@lininn/ds-bot/src/deep-view/core.js
     test -f /data/profiles/web/node_modules/jsonrepair/package.json
     test -f /data/profiles/web/node_modules/extra-plugin/index.js
     test -f /data/profiles/web/node_modules/left-pad/index.js
     test ! -e /data/profiles/web/package.json.release
     test ! -e /data/profiles/web/pnpm-lock.yaml.release
-    test ! -e /data/profiles/web/ds-bot.release
-    node -e 'const assert = require("node:assert/strict"); const fs = require("node:fs"); const profile = "/data/profiles/web/"; const pkg = JSON.parse(fs.readFileSync(profile + "package.json", "utf8")); assert.notEqual(pkg.dependencies["ds-bot"], "link:/app/ds-bot"); assert.ok(!fs.readFileSync(profile + "pnpm-lock.yaml", "utf8").includes("link:/app/ds-bot")); assert.deepEqual(fs.readFileSync(profile + "node_modules/ds-bot/index.js"), fs.readFileSync("/opt/dsh-template/profiles/web/node_modules/ds-bot/index.js"))'
+    test ! -e /data/profiles/web/@lininn-ds-bot.release
+    node -e 'const assert = require("node:assert/strict"); const fs = require("node:fs"); const profile = "/data/profiles/web/"; const pkg = JSON.parse(fs.readFileSync(profile + "package.json", "utf8")); assert.notEqual(pkg.dependencies["@lininn/ds-bot"], "link:/app/ds-bot"); assert.ok(!fs.readFileSync(profile + "pnpm-lock.yaml", "utf8").includes("link:/app/ds-bot")); assert.deepEqual(fs.readFileSync(profile + "node_modules/@lininn/ds-bot/index.js"), fs.readFileSync("/opt/dsh-template/profiles/web/node_modules/@lininn/ds-bot/index.js"))'
   `])
   console.log('PASS: release startup restores all dependencies and loads the plugin')
 } catch (error) {
