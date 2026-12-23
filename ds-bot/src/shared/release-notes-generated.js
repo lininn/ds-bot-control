@@ -1,6 +1,20 @@
 // Generated from src/shared/release-notes.json and ../CHANGELOG.md by `npm run build` (scripts/build-client.mjs). Do not edit by hand.
 export const RELEASE_NOTES = [
   {
+    "version": "0.7.3",
+    "date": "2026-12-23",
+    "notes": {
+      "en": {
+        "items": [
+          "Synced with upstream DS Bot 0.4.14–0.4.15 learnings: session-log corruption recovery, persisted chat tails, DSH 0.3.0-rc compatibility, MCP call log, and approvals hardening (layered approvals under Full access, IM origin re-verification, historical-part and group vault scoping).",
+          "External API GET /v1/runs/:runId/transcript: read a Run's Session transcript (main, ephemeral, cancelled, paginated, sanitized, surviving restart).",
+          "Safe session deletion seam: GET /v1/sessions/deletion probe and POST /v1/sessions/delete retire settled ephemeral API Sessions through the host's fenced lifecycle (no filesystem deletion).",
+          "Version negotiation: /v1/capabilities now advertises runs.transcript, relayProtocol, mobileApiVersion, and sessionDeletion (stale runs.task removed); both /v1/health and /v1/capabilities support HEAD; relay /health adds relayProtocol and webDist."
+        ]
+      }
+    }
+  },
+  {
     "version": "0.7.0",
     "date": "2026-12-17",
     "notes": {
