@@ -91,6 +91,12 @@ test('a logged-in phone drives a fake desktop through the relay', { timeout: 20_
   const base = `http://127.0.0.1:${port}`
   const origin = { origin: base }
 
+  // Health advertises the relay protocol and served web-dist versions for negotiation.
+  const health = await fetch(`${base}/health`).then(response => response.json())
+  assert.equal(health.status, true)
+  assert.equal(health.relayProtocol, 2)
+  assert.deepEqual(health.webDist, ['0.2.3'])
+
   // A `no-referrer` policy makes Chrome send `Origin: null` on the login form's same-origin
   // POST, which the CSRF check rejects; the page must keep a policy that preserves Origin.
   const loginPage = await fetch(`${base}/login`)

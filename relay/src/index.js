@@ -7,7 +7,7 @@ import { DEVICE_COOKIE, blogAuth, clearedCookies, clearedDeviceCookie, destroySe
 import { Hub } from './connector.js'
 import { findByToken, issueDevice } from './devices.js'
 import { LoginLimiter } from './limits.js'
-import { isForbiddenEndpoint } from './protocol.js'
+import { isForbiddenEndpoint, RELAY_PROTOCOL } from './protocol.js'
 import { hasVersion, isVersion, listVersions, mismatchPage, serveFile } from './static.js'
 import { clientIp, isJson, parseCookies, readJson, readParams, redirect, sameOrigin, sendHtml, sendJson } from './util.js'
 
@@ -485,7 +485,14 @@ async function route(req, res) {
   const pathname = url.pathname
   const method = req.method ?? 'GET'
 
-  if (pathname === '/health') return sendJson(res, 200, { status: true })
+  // Additive negotiation fields for shells and desktop connectors; `status` stays for old probes.
+  if (pathname === '/health') {
+    return sendJson(res, 200, {
+      status: true,
+      relayProtocol: RELAY_PROTOCOL,
+      webDist: listVersions(config.webStaticDir),
+    })
+  }
 
   if (pathname === '/login' && method === 'GET') return sendHtml(res, 200, loginPage())
   if (pathname === '/api/login' && method === 'POST') return handleLogin(req, res)

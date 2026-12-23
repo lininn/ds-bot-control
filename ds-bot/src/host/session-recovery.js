@@ -18,7 +18,7 @@ import {
 import { serviceOf } from './services.js'
 
 const GUIDANCE_MARKER = 'ds-bot repair-session'
-const SESSION_ID_RE = /^[\w-]{1,128}$/
+export const SESSION_ID_RE = /^[\w-]{1,128}$/
 const UNVERIFIED_REASON = 'Structural check found no known pattern, but DeepSeek Harness could not open this session. Run the strict check command offline to inspect the exact format error.'
 
 function buildGuidance({ logPath, status, repairable, violationSummary, checkCommand, repairCommand }) {

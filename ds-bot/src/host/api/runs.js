@@ -2465,6 +2465,32 @@ export function createRunCoordinator(rt, auth) {
     return { key, fingerprint }
   }
 
+  // Safe deletion only ever targets an isolated (ephemeral) external API Session the
+  // caller can access and whose Run is already settled. A main chat Session, an unknown
+  // id, or another token's Run fails closed before any host lifecycle call.
+  function findEphemeralSessionForPrincipal(sessionId, principal) {
+    if (typeof sessionId !== 'string' || sessionId === '') {
+      return { ok: false, status: 400, code: 'api/invalid', message: 'A valid Session id is needed.' }
+    }
+    const found = listAllRunRecords().filter(record => record.sessionId === sessionId)
+    const records = found.filter(record => record.tokenId === principal.keyId)
+    if (records.length === 0) {
+      return { ok: false, status: 404, code: 'session/not-found', message: 'Session was not found.' }
+    }
+    const ephemeral = records.filter(record => record.sessionMode === 'ephemeral')
+    if (ephemeral.length === 0) {
+      return { ok: false, status: 409, code: 'session/not-ephemeral', message: 'Only ephemeral API sessions can be deleted.' }
+    }
+    if (ephemeral.some(record => !isTerminal(record.status))) {
+      return { ok: false, status: 409, code: 'session/active', message: 'Session has active work.' }
+    }
+    for (const record of ephemeral) {
+      const denied = principal.assertBotAccess?.(record.target.id)
+      if (denied && !denied.ok) return denied
+    }
+    return { ok: true }
+  }
+
   function getRunForPrincipal(runId, principal) {
     const record = loadRunRecord(runId)
     if (record === undefined) return { ok: false, status: 404, code: 'run/not-found', message: 'Run not found' }
@@ -2990,6 +3016,7 @@ export function createRunCoordinator(rt, auth) {
     startGroupRun,
     getRunForPrincipal,
     getRunTranscriptForPrincipal,
+    findEphemeralSessionForPrincipal,
     listRunsForPrincipal,
     waitForRun,
     subscribeRun,

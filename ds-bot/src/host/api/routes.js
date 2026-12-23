@@ -8,6 +8,7 @@ import { openTasksOf } from '../tasks.js'
 import { API_ACTOR } from '../roster.js'
 import { AvatarValidationError, mimeOf } from '../avatar.js'
 import { cleanText } from '../diagnostics.js'
+import { RELAY_PROTOCOL } from '../../shared/relay-protocol.js'
 import { createSseEnder, createSseLeaseManager, destroyResponseAndSocket } from './sse-leases.js'
 
 const PKG = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'))
@@ -433,7 +434,7 @@ export function createSsePacer(res, { isDead, onCleanup, isCurrent, onUnauthoriz
   }
 }
 
-export function sendJson(res, status, data, extraHeaders = {}) {
+export function sendJson(res, status, data, extraHeaders = {}, head = false) {
   if (res.writableEnded || res.destroyed) return
   const payload = JSON.stringify(data)
   res.writeHead(status, {
@@ -441,7 +442,7 @@ export function sendJson(res, status, data, extraHeaders = {}) {
     'cache-control': 'no-store',
     ...extraHeaders,
   })
-  res.end(payload)
+  res.end(head ? undefined : payload)
 }
 
 export function sendError(res, error, extraHeaders = {}) {
@@ -935,15 +936,21 @@ export function createApiRoutes(rt, { auth, runs, sseClients, sseLeases } = {}) 
     },
 
     capabilities(principal) {
+      const deletion = rt.sessionDeletionStatus?.()
+        ?? { supported: false, version: 0 }
       return {
         apiVersion: 'v1',
         pluginVersion: PKG.version,
+        // Version negotiation for the relay and the mobile/web shells. Additive only:
+        // a client that does not know a field ignores it.
+        relayProtocol: RELAY_PROTOCOL,
+        ...(rt.apiVersion !== undefined ? { mobileApiVersion: rt.apiVersion } : {}),
         capabilities: [
           'bots',
           'groups',
           'runs',
           'runs.chat',
-          'runs.task',
+          'runs.transcript',
           'runs.sse',
           'runs.waiting_human',
           'uploads',
@@ -952,8 +959,10 @@ export function createApiRoutes(rt, { auth, runs, sseClients, sseLeases } = {}) 
           'events.stream',
           'events.ingest',
           'mcp.streamable_http',
+          ...(deletion.supported ? ['sessions.deletion'] : []),
           ...(auth.getConfig().openaiCompat ? ['compat.openai'] : []),
         ],
+        sessionDeletion: deletion,
         token: {
           keyId: principal.keyId,
           name: principal.name,
@@ -961,6 +970,20 @@ export function createApiRoutes(rt, { auth, runs, sseClients, sseLeases } = {}) 
           targetScope: principal.targetScope,
         },
       }
+    },
+
+    sessionDeletionStatus() {
+      return rt.sessionDeletionStatus?.() ?? { supported: false, version: 0 }
+    },
+
+    async deleteSession(principal, sessionId) {
+      requireScope(principal, 'message')
+      if (!writes()) throw httpError(503, 'bot/read-only', 'Host is read-only')
+      const check = runs.findEphemeralSessionForPrincipal(sessionId, principal)
+      if (check.ok !== true) throw httpError(check.status, check.code, check.message)
+      const deleted = await rt.deleteEphemeralSession?.(sessionId)
+      if (deleted === undefined) throw httpError(503, 'session/unavailable', 'Safe session deletion is not installed on this host.')
+      return deleted
     },
 
     listBots(principal) {
@@ -2104,13 +2127,50 @@ export function createApiRoutes(rt, { auth, runs, sseClients, sseLeases } = {}) 
     const subId = segments[4] ? decodePath(segments[4]) : undefined
 
     // Meta
-    if (method === 'GET' && resource === 'health' && segments.length === 2) {
-      sendJson(res, 200, service.health(principal))
+    if (resource === 'health' && segments.length === 2) {
+      if (method !== 'GET' && method !== 'HEAD') throw httpError(405, 'api/method-not-allowed', 'Use GET or HEAD.')
+      sendJson(res, 200, service.health(principal), {}, method === 'HEAD')
       return true
     }
-    if (method === 'GET' && resource === 'capabilities' && segments.length === 2) {
-      sendJson(res, 200, service.capabilities(principal))
+    if (resource === 'capabilities' && segments.length === 2) {
+      if (method !== 'GET' && method !== 'HEAD') throw httpError(405, 'api/method-not-allowed', 'Use GET or HEAD.')
+      sendJson(res, 200, service.capabilities(principal), {}, method === 'HEAD')
       return true
+    }
+
+    // Session deletion seam (dsh-go bridge-contract shape): probe first, then strict POST.
+    if (resource === 'sessions') {
+      if (id === 'deletion' && segments.length === 3) {
+        if (method !== 'GET' && method !== 'HEAD') throw httpError(405, 'api/method-not-allowed', 'Use GET or HEAD.')
+        // A capability probe never authorizes the action: re-read the probe before POST.
+        sendJson(res, 200, service.sessionDeletionStatus(), {}, method === 'HEAD')
+        return true
+      }
+      if (id === 'delete' && segments.length === 3) {
+        if (method !== 'POST') throw httpError(405, 'api/method-not-allowed', 'Use POST.')
+        if (String(req.headers['content-type'] ?? '').split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+          throw httpError(415, 'api/unsupported-media-type', 'Content-Type must be application/json.')
+        }
+        let parsed
+        try {
+          const buf = await readBodyBuffer(req, 4096)
+          parsed = JSON.parse(buf.toString('utf8'))
+        } catch (error) {
+          if (error?.status) throw error
+          throw httpError(400, 'api/invalid-json', 'Expected {sessionId: string}.')
+        }
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)
+          || Object.keys(parsed).length !== 1 || typeof parsed.sessionId !== 'string'
+          || parsed.sessionId.length === 0 || parsed.sessionId.length > 256
+          || /[\u0000-\u001f\u007f]/.test(parsed.sessionId)) {
+          throw httpError(400, 'api/invalid', 'Expected {sessionId: string}.')
+        }
+        const deleted = await service.deleteSession(principal, parsed.sessionId)
+        audit.targetKind = 'session'
+        audit.targetId = deleted.sessionId
+        sendJson(res, 200, deleted)
+        return true
+      }
     }
 
     // Bots

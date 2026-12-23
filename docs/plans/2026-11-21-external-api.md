@@ -43,7 +43,9 @@ DS Bot 的 Bot 团队具备长期记忆、独立工作区、独立浏览器、�
 - **消费方式**：异步立即返回 `202`、同步 `wait` 等待、或 `stream: true` / `Accept: text/event-stream` 直连 SSE；`GET /v1/runs/{runId}/events` 与 `GET /v1/events/stream` 支持 `Last-Event-ID` 断点续传。
 - **幂等与重启恢复**：支持 `Idempotency-Key`（由 `works.api_idempotency_key` 唯一索引保障，同 key 同内容重放原 `Run`，不同内容返 `409`）；宿主重启后未结束的旧 `Run` 统一收口为 `stopped`（`api/host-restarted`）且仍可查询。历史遗留的 `api-runs.json` 在宿主首次打开可写总账时一次性幂等迁入并归档为 `api-runs.json.migrated`。
 - **多协议同核复用**：
-  - REST + SSE：`/v1/health`、`/v1/capabilities`、`/v1/bots*`、`/v1/groups*`、`/v1/runs*`、`/v1/uploads`、`/v1/files/{fileRef}`、`/v1/*/memory*`、`/v1/events/stream`、`/v1/events`（外部不可信事件入月度账本，带 `trust: 'external_untrusted'`、`(source, eventId)` 去重与 `dryRun`）。
+  - REST + SSE：`/v1/health`、`/v1/capabilities`、`/v1/sessions/deletion`、`/v1/sessions/delete`、`/v1/bots*`、`/v1/groups*`、`/v1/runs*`、`/v1/uploads`、`/v1/files/{fileRef}`、`/v1/*/memory*`、`/v1/events/stream`、`/v1/events`（外部不可信事件入月度账本，带 `trust: 'external_untrusted'`、`(source, eventId)` 去重与 `dryRun`）。
+    - `/v1/health` 与 `/v1/capabilities` 支持 `GET` 与 `HEAD`（`HEAD` 返回相同状态与头、无响应体），其他方法返回 `405 api/method-not-allowed`。`capabilities` 列出实际路由能力（含 `runs.transcript`，已退役的 `runs.task` 不再列出），并附加版本协商字段 `relayProtocol`、`mobileApiVersion`、`sessionDeletion`。
+    - 安全删会话合作缝（`dsh-go` bridge-contract 形状，仅借设计）：`GET/HEAD /v1/sessions/deletion` 返回 `{ supported, version: 1 }` 探针；`POST /v1/sessions/delete` 仅接受 `application/json`、≤4 KiB、恰好 `{ sessionId: string }`（1–256 字符、无控制字符），且只允许删除**本 Token 的、已结算的 ephemeral API Session**（主对话或非 ephemeral 会话 409 `session/not-ephemeral`，活跃 409 `session/active`，有关联计划任务 409 `session/related`，未知 404 `session/not-found`，不可用 503 `session/unavailable`，执行失败 500 `session/delete-failed`）。它不改动任何会话文件，只经宿主 fenced 生命周期停活动、释放归属并归档；`supported` 不代表物理删除日志。
   - MCP Streamable HTTP（`/mcp`）：按 Token Scope 动态裁剪工具与只读资源。
   - 薄层本地 CLI（`ds-bot`）：`ds-bot mcp`（stdio 桥）、`ds-bot send`、`ds-bot bots`、`ds-bot groups`、`ds-bot run`、`ds-bot event`、`ds-bot health`（保留 `ds-bot doctor`）。
   - 可单独开关的 OpenAI 兼容层：`/compat/openai/v1/models`、`POST /compat/openai/v1/chat/completions`（流式与非流式，响应头带 `X-DSBot-Run-Id`、`X-DSBot-Status`）。
@@ -65,3 +67,4 @@ DS Bot 的 Bot 团队具备长期记忆、独立工作区、独立浏览器、�
 - 2026-11-21：初版设计与实现落地。
 - 2026-12-03：补齐多模态图片与附件能力到全部对外入口：OpenAI 兼容层支持 `image_url`（base64 data URL，魔数校验、拒绝远程 URL 防 SSRF）、MCP 支持 `attachments`（`uploadId` 或内联 base64）与 `dsbot_read_file`（图片返回原生 MCP `image` 内容块）、CLI `ds-bot send` 支持可重复 `--attach <path>`（支持 UTF-8 文件名）、REST 群聊历史补齐 `imageRefs`/`fileRefs` → `fileRef` 映射。
 - 2026-11-25：`Run` 状态与 `Idempotency-Key` 迁入 `<home>/coordination.sqlite`（`works` 表），一次性幂等迁移既有 `api-runs.json` 并归档；宿主文件保护同步覆盖 `coordination.sqlite` / `-wal` / `-shm`；审批与交互卡统一走 `waits` 对账。
+- 2026-12-23：对齐 `/v1/capabilities` 契约（补 `runs.transcript`、去掉已退役的 `runs.task`、加 `relayProtocol` / `mobileApiVersion` / `sessionDeletion` 协商字段、支持 `HEAD` 与 `405`），新增安全删会话合作缝 `GET /v1/sessions/deletion` + `POST /v1/sessions/delete`（只删已结算的 ephemeral API 会话，经宿主生命周期归档，不动文件），并与 relay `/health` 的 `relayProtocol` / `webDist` 协商字段对齐。

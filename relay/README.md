@@ -135,7 +135,8 @@ The production relay runs on `kd1` behind 1Panel's OpenResty, on `ds.d-1.top`.
   process does not read `X-Forwarded-For`. Behind the proxy every request looks like
   `127.0.0.1`, so the limit becomes global. Add a per-client limit in OpenResty
   (`limit_req` on `$binary_remote_addr`) if that matters.
-- Verify locally on the host: `curl 127.0.0.1:8788/health` → `{"status":true}`,
+- Verify locally on the host: `curl 127.0.0.1:8788/health` → `{"status":true,"relayProtocol":2,"webDist":[...]}`
+  (`status` stays for old probes; `relayProtocol` / `webDist` are additive negotiation fields),
   `/login` → 200, `/web-dist/<version>/` → 200, and a wrong `/api/login` → 401.
 
 ## Security

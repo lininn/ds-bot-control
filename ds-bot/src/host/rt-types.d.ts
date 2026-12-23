@@ -434,6 +434,8 @@ export interface HostRuntime {
   defaultTeamFolder: any
   /** @owner src/host/browser-plugins.js, src/host/roster.js (legacy overwrite) */
   deleteBot: any
+  /** @owner src/host/session-deletion.js */
+  deleteEphemeralSession: any
   /** @owner src/host/roster.js */
   deleteRoom: any
   /** @owner src/host/roster.js */
@@ -1594,6 +1596,8 @@ export interface HostRuntime {
   servicesStatus: any
   /** @owner src/host/session-controls.js */
   sessionControlsEndpoint: any
+  /** @owner src/host/session-deletion.js */
+  sessionDeletionStatus: any
   /** @owner src/host/session-follow.js */
   sessionEndpoint: any
   /** @owner src/host/folders.js */

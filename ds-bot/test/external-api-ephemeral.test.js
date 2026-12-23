@@ -161,7 +161,7 @@ function createHarness({ home: existingHome, sessions = new Map(), archivedSessi
         const created = await rt.apiEndpoint('api-token-create', opts)
         return makeReq(created.token)
       }
-      return { req: makeReq(token), createToken }
+      return { req: makeReq(token), createToken, base, token }
     },
     async stop() {
       await ctx.dispose()
@@ -384,4 +384,137 @@ test('GET /v1/runs/:runId/transcript reads ephemeral, main, cancelled, paginated
   assert.equal(afterRestart.json.sessionId, ephSid)
   assert.equal(afterRestart.json.items.length, 3)
   assert.equal(afterRestart.json.items[1].text, 'intermediate note')
+})
+
+test('GET/HEAD /v1/capabilities and safe session deletion seam', async (t) => {
+  const h = createHarness()
+  t.after(h.cleanup)
+  const { req, createToken, base, token } = await h.startApi()
+
+  // Capabilities align with routes: runs.transcript is present, stale runs.task is gone,
+  // session deletion is probed through its own step, and negotiation fields are additive.
+  const caps = await req('/v1/capabilities')
+  assert.equal(caps.status, 200, JSON.stringify(caps.json))
+  assert.ok(caps.json.capabilities.includes('runs.transcript'))
+  assert.ok(!caps.json.capabilities.includes('runs.task'))
+  assert.ok(caps.json.capabilities.includes('sessions.deletion'))
+  assert.equal(caps.json.sessionDeletion.supported, true)
+  assert.equal(caps.json.sessionDeletion.version, 1)
+  assert.equal(caps.json.relayProtocol, 2)
+  assert.equal(caps.json.mobileApiVersion, 1)
+
+  // HEAD returns metadata headers without a body; unsupported methods are 405.
+  const headCaps = await fetch(`${base}/v1/capabilities`, { method: 'HEAD', headers: { Authorization: `Bearer ${token}` } })
+  assert.equal(headCaps.status, 200)
+  assert.equal(headCaps.headers.get('cache-control'), 'no-store')
+  assert.equal(await headCaps.text(), '')
+  const headHealth = await fetch(`${base}/v1/health`, { method: 'HEAD', headers: { Authorization: `Bearer ${token}` } })
+  assert.equal(headHealth.status, 200)
+  assert.equal(await headHealth.text(), '')
+  const postCaps = await req('/v1/capabilities', { method: 'POST', body: {} })
+  assert.equal(postCaps.status, 405)
+  assert.equal(postCaps.json.error.code, 'api/method-not-allowed')
+
+  // Probe is GET/HEAD only; a capability probe never authorizes the action.
+  const probe = await req('/v1/sessions/deletion')
+  assert.equal(probe.status, 200)
+  assert.deepEqual(probe.json, { supported: true, version: 1 })
+  const probePost = await req('/v1/sessions/deletion', { method: 'POST', body: {} })
+  assert.equal(probePost.status, 405)
+
+  // Completed ephemeral Run settles its session; deletion then retires it cleanly.
+  const eph = await req('/v1/bots/b1/messages', {
+    method: 'POST',
+    body: { mode: 'chat', session: 'ephemeral', text: 'delete me', wait: 5 },
+    headers: { 'Idempotency-Key': 'del-1' },
+  })
+  assert.equal(eph.status, 200, JSON.stringify(eph.json))
+  const ephSid = eph.json.sessionId
+  const archivedBefore = h.archivedSessions.length
+
+  const getDelete = await req('/v1/sessions/delete')
+  assert.equal(getDelete.status, 405)
+  assert.equal(getDelete.json.error.message, 'Use POST.')
+  const wrongType = await req('/v1/sessions/delete', {
+    method: 'POST',
+    body: { sessionId: ephSid },
+    headers: { 'Content-Type': 'text/plain' },
+  })
+  assert.equal(wrongType.status, 415)
+  assert.equal(wrongType.json.error.message, 'Content-Type must be application/json.')
+  const badJson = await req('/v1/sessions/delete', {
+    method: 'POST',
+    body: null,
+    headers: { 'Content-Type': 'application/json' },
+  })
+  assert.equal(badJson.status, 400)
+  const extraKeys = await req('/v1/sessions/delete', {
+    method: 'POST',
+    body: { sessionId: ephSid, extra: true },
+  })
+  assert.equal(extraKeys.status, 400)
+  const controlChar = await req('/v1/sessions/delete', {
+    method: 'POST',
+    body: { sessionId: 'bad\nid' },
+  })
+  assert.equal(controlChar.status, 400)
+
+  // Unknown session and a main-chat session are refused with fixed messages.
+  const unknown = await req('/v1/sessions/delete', {
+    method: 'POST',
+    body: { sessionId: 'eph_nope' },
+  })
+  assert.equal(unknown.status, 404)
+  assert.equal(unknown.json.error.code, 'session/not-found')
+  assert.equal(unknown.json.error.message, 'Session was not found.')
+  const mainSession = await req('/v1/bots/b1/messages', {
+    method: 'POST',
+    body: { mode: 'chat', text: 'main chat', wait: 5 },
+    headers: { 'Idempotency-Key': 'del-main' },
+  })
+  assert.equal(mainSession.status, 200)
+  const mainDelete = await req('/v1/sessions/delete', {
+    method: 'POST',
+    body: { sessionId: mainSession.json.sessionId },
+  })
+  assert.equal(mainDelete.status, 409)
+  assert.equal(mainDelete.json.error.code, 'session/not-ephemeral')
+
+  // An active ephemeral Run refuses deletion while it is still open.
+  const held = await req('/v1/bots/b1/messages', {
+    method: 'POST',
+    body: { mode: 'chat', session: 'ephemeral', text: 'HOLD_OPEN keep' },
+    headers: { 'Idempotency-Key': 'del-held' },
+  })
+  assert.ok([200, 202].includes(held.status), JSON.stringify(held.json))
+  const activeDelete = await req('/v1/sessions/delete', {
+    method: 'POST',
+    body: { sessionId: held.json.sessionId },
+  })
+  assert.equal(activeDelete.status, 409, JSON.stringify(activeDelete.json))
+  assert.equal(activeDelete.json.error.code, 'session/active')
+  assert.equal(activeDelete.json.error.message, 'Session has active work.')
+
+  // Stopping that run settles it, after which deletion succeeds and retires the session.
+  const stopped = await req(`/v1/runs/${held.json.runId}/cancel`, { method: 'POST' })
+  assert.equal(stopped.status, 200)
+  const deleted = await req('/v1/sessions/delete', {
+    method: 'POST',
+    body: { sessionId: held.json.sessionId },
+  })
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.json))
+  assert.deepEqual(deleted.json, { deleted: true, sessionId: held.json.sessionId })
+  assert.ok(h.archivedSessions.length >= archivedBefore + 1)
+  assert.ok(h.archivedSessions.some(a => a.sid === held.json.sessionId && a.opts?.stopActivity === true))
+  assert.equal(h.rt.chatOwners.has(held.json.sessionId), false)
+  assert.equal(h.rt.taskOwners.has(held.json.sessionId), false)
+
+  // A token scoped only to read still cannot delete; another token's ephemeral session is hidden.
+  const readOnly = await createToken({ name: 'read-only', scopes: ['read'], targetScope: 'all_public' })
+  const noScope = await readOnly('/v1/sessions/delete', { method: 'POST', body: { sessionId: ephSid } })
+  assert.equal(noScope.status, 403)
+  assert.equal(noScope.json.error.code, 'api/scope-required')
+  const other = await createToken({ name: 'other', scopes: ['message'], targetScope: 'all_public' })
+  const crossToken = await other('/v1/sessions/delete', { method: 'POST', body: { sessionId: ephSid } })
+  assert.equal(crossToken.status, 404)
 })
