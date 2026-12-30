@@ -909,10 +909,8 @@ export function install(rt) {
     const agent = agents.get(sessionId)?.deref()
     const agentMounts = mounts.get(agent)
     if ((bot.capabilities ?? []).length === 0 && !loaded.get(sessionId)?.size && !agentMounts?.size) return true
-    if (!agent) return false
-    if (preparations.get(agent) !== undefined || activeReconciles.has(agent)) return false
-    if (hasTimedOutInflightMounts(agent)) return false
-    if ((inflightMounts.get(agent)?.size ?? 0) > 0) return false
+    if (!agent || stalled.has(agent)) return false
+    if ((pendingDrops.get(sessionId)?.size ?? 0) > 0) return false
     let desired
     try {
       desired = desiredFor(agent, bot)
@@ -924,7 +922,9 @@ export function install(rt) {
         if (!desired.has(name)) return false
       }
     }
-    if (hasPendingCapabilityWork(agent, sessionId)) return false
+    for (const name of desired.keys()) {
+      if (!agentMounts?.has(name)) return false
+    }
     return true
   }
   async function ensureCapabilities(sessionId, options = {}) {

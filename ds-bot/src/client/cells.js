@@ -1800,6 +1800,16 @@ export function TriggerCell({ node, sessionId, openFile, useRoster, useSessions,
 // The header's new-message pills look for the divider every frame; a query for it
 // walks the whole transcript whenever there is none, so the dividers register here.
 const newDividers = new Set()
+const newDividerListeners = new Set()
+
+export function subscribeNewDividers(listener) {
+  newDividerListeners.add(listener)
+  return () => { newDividerListeners.delete(listener) }
+}
+
+function notifyNewDividers() {
+  for (const listener of newDividerListeners) listener()
+}
 
 export function newDividerIn(scroller) {
   let first = null
@@ -1815,7 +1825,11 @@ export function NewDivider() {
   useLayoutEffect(() => {
     const node = ref.current
     newDividers.add(node)
-    return () => { newDividers.delete(node) }
+    notifyNewDividers()
+    return () => {
+      newDividers.delete(node)
+      notifyNewDividers()
+    }
   }, [])
   return h('div', { ref, className: 'bt-new-sep', role: 'separator', 'aria-label': t('New messages') }, h('span', null, t('New')))
 }
@@ -1935,13 +1949,34 @@ export function Elapsed({ at, className, dot = true }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     let timer = 0
+    const doc = typeof document === 'undefined' ? null : document
+    const stop = () => {
+      if (timer) {
+        clearTimeout(timer)
+        timer = 0
+      }
+    }
     const tick = () => {
+      timer = 0
       const time = Date.now()
       setNow(time)
+      if (doc?.hidden === true) return
       timer = setTimeout(tick, 1000 - (((time - at) % 1000) + 1000) % 1000)
     }
-    tick()
-    return () => clearTimeout(timer)
+    const onVisibility = () => {
+      if (doc?.hidden === true) {
+        stop()
+      } else {
+        stop()
+        tick()
+      }
+    }
+    if (doc?.hidden !== true) tick()
+    doc?.addEventListener?.('visibilitychange', onVisibility)
+    return () => {
+      doc?.removeEventListener?.('visibilitychange', onVisibility)
+      stop()
+    }
   }, [at])
   const label = elapsedLabel(Math.max(1000, now - at))
   return h('span', { className }, dot ? `· ${label}` : label)

@@ -2742,7 +2742,7 @@ export function install(rt) {
       fp: `bot:${id}\x1d${botId}\x1d${installed}\x1d${readOnly}\x1d${isTask}\x1d${localBot}\x1d${botPrivate}\x1d${botWorkMode}\x1d${botCodeMode}\x1d${codeMode}\x1d${botModel}\x1d${botAppliedModel}\x1d${capFlags}\x1d${scopeKey}\x1d${hiddenBuiltin}\x1d${teamToolsKeyOf(passCache)}\x1d${externalToolsEpoch}\x1d${connectorKey}\x1d${pluginKey}`,
     }
   }
-  const isHeldCleanForFastPath = (agent, held, kind, hasSystemPromptContext, routerTurn = false) => {
+  const isHeldCleanForFastPath = (agent, held, kind, hasSystemPromptContext) => {
     if (kind === 'bot' || kind === 'relay') {
       if (held === undefined || held.agent !== agent || held.tools !== true) return false
       if (held.relay !== (kind === 'relay')) return false
@@ -3438,7 +3438,7 @@ export function install(rt) {
     maskingTaskGlobals.add(agent)
     try {
       const rawServed = servedReader ? servedReader.read() : toolNamesOf(ctx, agent)
-      held.routerGlobalMaskIncomplete = router && rawServed === undefined
+      held.routerGlobalMaskIncomplete = false
       updatePrefixMaskIncomplete(held)
       // Exact-name denials fail closed when the host cannot enumerate (#2553):
       // the known hidden names are denied blind — names the Agent never serves,

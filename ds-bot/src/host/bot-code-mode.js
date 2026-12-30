@@ -7,7 +7,6 @@ import { ScriptWorkerPool } from './code-mode/sandbox-host.js'
 import { renderDeltaBindings } from './code-mode/sdk-gen.js'
 import { hasScriptToolCalls, projectMessagesFromScriptRuns } from './code-mode/projection.js'
 import { isProviderGateRewritten } from './provider-gate.js'
-import { serviceOf } from './services.js'
 import { isHiddenPeerTurnFor } from './steer.js'
 
 // Track native fallback disposers across plugin reloads without mutating DSH services.
