@@ -8,7 +8,6 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import { format } from 'node:util'
 import { install as installDelivery } from '../src/host/delivery.js'
 import { bookFile, install as installLedger, parseBook } from '../src/host/ledger.js'
@@ -136,14 +135,6 @@ function trackUnhandledRejections() {
   process.on('unhandledRejection', onRejection)
   cleanups.push(() => { process.off('unhandledRejection', onRejection) })
   return rejections
-}
-
-async function waitUntil(check, maxMs, label) {
-  const deadline = performance.now() + maxMs
-  while (!check()) {
-    if (performance.now() >= deadline) throw new Error(`Timed out after ${maxMs}ms: ${label}`)
-    await delay(5)
-  }
 }
 
 test('deliver() rejects with delivered=true and skips pair ledger delivered mark when sessions.flush() returns false', async () => {

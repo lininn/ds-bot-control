@@ -483,9 +483,8 @@ export function install(rt) {
   ctx.on?.('agent/request-error', async (payload, next) => {
     const { agent, turn, step, signal, failure } = payload
     const code = failureCode(failure)
-    // LOCAL_AGENT_QUOTA only surfaces after LocalAgentAdapter has exhausted every
-    // healthy same-engine sibling account (or after partial output already streamed);
-    // never let a DSH retry policy spin on an exhausted pool.
+    // LOCAL_AGENT_QUOTA indicates the bound local-agent account is rate-limited
+    // or out of quota; never let a DSH retry policy spin on it.
     if (!signal?.aborted && (code === INPUT_CONTENT_BLOCKED || code === 'UNSUPPORTED_REASONING_EFFORT' || code === 'LOCAL_AGENT_QUOTA') && rt.isBotSession(agent.id)) return undefined
     const policy = payload.retryPolicy ?? retryPolicyOf(ctx, payload.provider)
     const hadOutputBeforeNext = stepProducedOutput(agent, turn, step)

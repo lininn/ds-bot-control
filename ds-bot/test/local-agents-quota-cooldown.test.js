@@ -9,11 +9,11 @@ import {
   DEFAULT_COOLDOWN_MS,
   MAX_COOLDOWN_MS,
   MIN_COOLDOWN_MS,
-  QuotaFailoverPool,
+  QuotaCooldownTracker,
   baseRouteOf,
   formatCooldownRemaining,
   parseQuotaCooldownMs,
-} from '../src/host/local-agents/failover.js'
+} from '../src/host/local-agents/cooldown.js'
 import { install as installLocalAgents } from '../src/host/local-agents/index.js'
 import { install as installModels } from '../src/host/models.js'
 
@@ -123,32 +123,21 @@ test('parseQuotaCooldownMs parses real Antigravity reset durations, ISO timestam
   assert.equal(formatCooldownRemaining(2 * 3_600_000 + 15 * 60_000), '2h 15m')
 })
 
-test('QuotaFailoverPool enforces strict same-engine boundaries, sign-in/gate guards, ranking, and cooldown recovery', () => {
+test('QuotaCooldownTracker tracks strict per-route cooldowns, passive quota recovery, and expiry without cross-account pooling', () => {
   let clock = Date.parse('2026-12-10T06:00:00.000Z')
-  const pool = new QuotaFailoverPool({ now: () => clock })
+  const pool = new QuotaCooldownTracker({ now: () => clock })
 
   assert.equal(baseRouteOf('local-antigravity'), 'local-antigravity')
   assert.equal(baseRouteOf('local-antigravity@agy2'), 'local-antigravity')
   assert.equal(baseRouteOf('local-acp-custom'), null)
 
-  // Never crosses engine boundary even when passed foreign routes.
+  // Exhausting one route puts ONLY that route into cooldown; sibling accounts and
+  // other engines remain completely unaffected.
   pool.markExhausted('local-antigravity', { error: { message: 'Resets in 10m' } })
-  const noCross = pool.selectRoute('local-antigravity', {
-    candidates: ['local-antigravity', 'local-codex-cli', 'local-devin-cli'],
-    signInState: () => true,
-  })
-  assert.equal(noCross.route, null)
-  assert.equal(noCross.allExhausted, true)
-  assert.equal(noCross.poolSize, 1)
-
-  // Respects signInState === false and hasRouteGate === true; prefers confirmed signed-in.
-  const picked = pool.selectRoute('local-antigravity', {
-    candidates: ['local-antigravity', 'local-antigravity@out', 'local-antigravity@gated', 'local-antigravity@unknown', 'local-antigravity@ready'],
-    hasRouteGate: route => route === 'local-antigravity@gated',
-    signInState: route => (route === 'local-antigravity@out' ? false : route === 'local-antigravity@ready' ? true : null),
-  })
-  assert.equal(picked.route, 'local-antigravity@ready')
-  assert.equal(picked.switched, true)
+  assert.equal(pool.statusOf('local-antigravity')?.coolingDown, true)
+  assert.equal(pool.statusOf('local-antigravity@ready'), null)
+  assert.equal(pool.statusOf('local-codex-cli'), null)
+  assert.equal(pool.statusOf('local-devin-cli'), null)
 
   // Multi-group passive quota view does not falsely block when one group still has quota.
   const partialView = {
@@ -169,17 +158,14 @@ test('QuotaFailoverPool enforces strict same-engine boundaries, sign-in/gate gua
   }
   assert.equal(pool.isCoolingDown('local-antigravity@ready', { quotaView: emptyView }), true)
 
-  // Advancing clock past cooldown expires it and restores primary on a cold turn.
+  // Advancing clock past cooldown expires it and restores the account.
   clock += 11 * 60_000
-  const recovered = pool.selectRoute('local-antigravity', {
-    candidates: ['local-antigravity', 'local-antigravity@ready'],
-    signInState: () => true,
-  })
-  assert.equal(recovered.route, 'local-antigravity')
-  assert.equal(recovered.switched, false)
+  const recovered = pool.statusOf('local-antigravity')
+  assert.equal(recovered, null)
 
-  // Live healthy quota probe clears an earlier runtime exhaustion.
+  // Live healthy quota probe clears an earlier runtime exhaustion for that exact route only.
   pool.markExhausted('local-antigravity', { error: { message: 'Resets in 60m' } })
+  pool.markExhausted('local-antigravity@ready', { error: { message: 'Resets in 60m' } })
   assert.equal(pool.isCoolingDown('local-antigravity'), true)
   const cleared = pool.observeQuota('local-antigravity', {
     status: 'ok',
@@ -188,20 +174,18 @@ test('QuotaFailoverPool enforces strict same-engine boundaries, sign-in/gate gua
   })
   assert.equal(cleared, true)
   assert.equal(pool.isCoolingDown('local-antigravity'), false)
+  assert.equal(pool.isCoolingDown('local-antigravity@ready'), true, 'observing healthy quota on one account never clears another account')
 })
 
-test('LocalAgentAdapter automatically fails over across Antigravity accounts on LOCAL_AGENT_QUOTA without cross-account session bleed, and recovers after cooldown', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'dsb-failover-'))
+test('LocalAgentAdapter never auto-fails over across Antigravity accounts on LOCAL_AGENT_QUOTA, isolates cooldown per account, and recovers after cooldown', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'dsb-cooldown-no-failover-'))
   let clock = Date.parse('2026-12-10T06:00:00.000Z')
-  const pool = new QuotaFailoverPool({ now: () => clock })
+  const pool = new QuotaCooldownTracker({ now: () => clock })
   const profiles = [
     { id: 'agy2', baseRoute: 'local-antigravity', name: 'AGY 2' },
     { id: 'agy3', baseRoute: 'local-antigravity', name: 'AGY 3' },
   ]
-  const routes = ['local-antigravity', 'local-antigravity@agy2', 'local-antigravity@agy3']
   const records = new Map()
-  const failovers = []
-  const statusEvents = []
   const quotaState = {
     'local-antigravity': 'quota',
     'local-antigravity@agy2': 'ok',
@@ -213,7 +197,7 @@ test('LocalAgentAdapter automatically fails over across Antigravity accounts on 
     home,
     rt: {
       warn() {},
-      noteLocalAgentEvent(sessionId, event) { statusEvents.push({ sessionId, event }) },
+      noteLocalAgentEvent() {},
     },
     profiles: () => profiles,
     customAgents: () => [],
@@ -230,33 +214,14 @@ test('LocalAgentAdapter automatically fails over across Antigravity accounts on 
       engines.set(route, eng)
       return eng
     },
-    resolveQuotaRoute: (requestedRoute, opts) => pool.selectRoute(requestedRoute, {
-      ...opts,
-      candidates: routes,
-      signInState: () => true,
-    }),
-    onQuotaExhausted: (route, { error } = {}) => { pool.markExhausted(route, { error }) },
-    onQuotaHealthy: route => pool.markHealthy(route),
-    onQuotaFailover: (info) => {
-      failovers.push(info)
-      pool.recordSessionFailover(info.sessionId, {
-        requestedRoute: info.requestedRoute,
-        activeRoute: info.toRoute,
-        fromRoute: info.fromRoute,
-        cooldownUntil: info.fromCooldown?.cooldownUntil ?? null,
-      })
-      statusEvents.push({ sessionId: info.sessionId, event: { type: 'status', text: `${info.fromRoute}->${info.toRoute}` } })
-    },
-    formatQuotaExhausted: (requestedRoute, { triedRoutes, error } = {}) => {
-      let earliestResetAt = null
-      for (const route of routes) {
-        const active = pool.cooldownOf(route)
-        if (active && (earliestResetAt === null || active.cooldownUntil < earliestResetAt)) earliestResetAt = active.cooldownUntil
-      }
-      return pool.formatAllExhaustedMessage({
-        engineName: 'Antigravity',
-        triedNames: [...triedRoutes],
-        earliestResetAt,
+    checkQuotaCooldown: (requestedRoute, opts) => pool.statusOf(requestedRoute, opts),
+    onQuotaExhausted: (route, { model, error } = {}) => { pool.markExhausted(route, { model, error }) },
+    onQuotaHealthy: (route, { model, generation } = {}) => pool.markHealthy(route, { model, generation }),
+    formatQuotaExhausted: (requestedRoute, { model, error } = {}) => {
+      const active = pool.cooldownOf(requestedRoute, { model })
+      return pool.formatExhaustedMessage({
+        accountName: requestedRoute === 'local-antigravity' ? 'Antigravity' : requestedRoute,
+        resetAt: active?.cooldownUntil ?? null,
         lastMessage: error?.message ?? '',
       })
     },
@@ -269,110 +234,106 @@ test('LocalAgentAdapter automatically fails over across Antigravity accounts on 
   })
 
   try {
-    // Seed an existing record belonging to primary so we prove failover does NOT pass primary's cliSessionId to agy2.
+    // Seed an existing record belonging to primary.
     records.set('sess-1', { route: 'local-antigravity', cliSessionId: 'local-antigravity-cli-old', cwd: home, handedId: 'm0' })
 
-    const chunks1 = await collectStream(adapter.stream({
-      sessionId: 'sess-1',
-      provider: 'local-antigravity',
-      model: 'gemini-4-neon',
-      messages: [
-        { id: 'm0', role: 'user', content: [{ type: 'text', text: 'earlier' }] },
-        { id: 'm1', role: 'user', content: [{ type: 'text', text: 'hello' }] },
-      ],
-    }))
-    const text1 = chunks1.filter(c => c.type === 'text-delta').map(c => c.text).join('')
-    assert.equal(text1, 'reply-from-local-antigravity@agy2')
-    assert.equal(failovers.length, 1)
-    assert.equal(failovers[0].fromRoute, 'local-antigravity')
-    assert.equal(failovers[0].toRoute, 'local-antigravity@agy2')
-    assert.equal(pool.isCoolingDown('local-antigravity'), true)
-    assert.equal(engines.get('local-antigravity@agy2').opens[0].opts.resumeId, undefined)
-    assert.equal(records.get('sess-1').route, 'local-antigravity@agy2')
-
-    // Turn 2 while primary is still cooling down routes directly to agy2 with zero wasted primary prompts.
-    const primaryPromptsBefore = engines.get('local-antigravity').prompts.length
-    const chunks2 = await collectStream(adapter.stream({
-      sessionId: 'sess-1',
-      provider: 'local-antigravity',
-      model: 'gemini-4-neon',
-      messages: [
-        { id: 'm0', role: 'user', content: [{ type: 'text', text: 'earlier' }] },
-        { id: 'm1', role: 'user', content: [{ type: 'text', text: 'hello' }] },
-        { id: 'm2', role: 'user', content: [{ type: 'text', text: 'follow up' }] },
-      ],
-    }))
-    assert.equal(chunks2.filter(c => c.type === 'text-delta').map(c => c.text).join(''), 'reply-from-local-antigravity@agy2')
-    assert.equal(engines.get('local-antigravity').prompts.length, primaryPromptsBefore)
-
-    // Now agy2 hits quota too -> automatically hops to agy3!
-    quotaState['local-antigravity@agy2'] = 'quota'
-    const chunks3 = await collectStream(adapter.stream({
-      sessionId: 'sess-1',
-      provider: 'local-antigravity',
-      model: 'gemini-4-neon',
-      messages: [
-        { id: 'm1', role: 'user', content: [{ type: 'text', text: 'hello' }] },
-        { id: 'm3', role: 'user', content: [{ type: 'text', text: 'third turn' }] },
-      ],
-    }))
-    assert.equal(chunks3.filter(c => c.type === 'text-delta').map(c => c.text).join(''), 'reply-from-local-antigravity@agy3')
-    assert.equal(pool.isCoolingDown('local-antigravity@agy2'), true)
-
-    // Now agy3 ALSO hits quota on a fresh session -> all 3 exhausted -> clear LOCAL_AGENT_QUOTA error with reset window.
-    quotaState['local-antigravity@agy3'] = 'quota'
+    // Turn 1: primary hits quota -> MUST reject with LOCAL_AGENT_QUOTA and NEVER auto-route to healthy @agy2/@agy3.
     await assert.rejects(
       () => collectStream(adapter.stream({
-        sessionId: 'sess-2',
+        sessionId: 'sess-1',
         provider: 'local-antigravity',
         model: 'gemini-4-neon',
-        messages: [{ id: 'u1', role: 'user', content: [{ type: 'text', text: 'all out' }] }],
+        messages: [
+          { id: 'm0', role: 'user', content: [{ type: 'text', text: 'earlier' }] },
+          { id: 'm1', role: 'user', content: [{ type: 'text', text: 'hello' }] },
+        ],
       })),
       (error) => {
         assert.equal(error.code, 'LOCAL_AGENT_QUOTA')
-        assert.match(error.message, /quota/i)
         return true
       },
     )
+    assert.equal(pool.isCoolingDown('local-antigravity', { model: 'gemini-4-neon' }), true)
+    assert.equal(pool.isCoolingDown('local-antigravity@agy2', { model: 'gemini-4-neon' }), false)
+    assert.equal(engines.has('local-antigravity@agy2'), false, 'must NEVER spawn sibling @agy2 on primary quota exhaustion')
+    assert.equal(engines.has('local-antigravity@agy3'), false, 'must NEVER spawn sibling @agy3 on primary quota exhaustion')
 
-    // Advance clock past 20m cooldown & restore primary quota -> new cold turn recovers to primary automatically!
+    // Turn 2 while primary is still cooling down fails fast with zero extra primary prompts and zero sibling spawns.
+    const primaryPromptsBefore = engines.get('local-antigravity').prompts.length
+    await assert.rejects(
+      () => collectStream(adapter.stream({
+        sessionId: 'sess-1',
+        provider: 'local-antigravity',
+        model: 'gemini-4-neon',
+        messages: [
+          { id: 'm0', role: 'user', content: [{ type: 'text', text: 'earlier' }] },
+          { id: 'm1', role: 'user', content: [{ type: 'text', text: 'hello' }] },
+          { id: 'm2', role: 'user', content: [{ type: 'text', text: 'follow up' }] },
+        ],
+      })),
+      (error) => {
+        assert.equal(error.code, 'LOCAL_AGENT_QUOTA')
+        assert.match(error.message, /out of quota/i)
+        assert.match(error.message, /cooldown ends in/i)
+        return true
+      },
+    )
+    assert.equal(engines.get('local-antigravity').prompts.length, primaryPromptsBefore)
+    assert.equal(engines.has('local-antigravity@agy2'), false)
+
+    // Explicit user switch to local-antigravity@agy2 works immediately without leaking primary's cliSessionId.
+    const chunksExplicit = await collectStream(adapter.stream({
+      sessionId: 'sess-1',
+      provider: 'local-antigravity@agy2',
+      model: 'gemini-4-neon',
+      messages: [
+        { id: 'm0', role: 'user', content: [{ type: 'text', text: 'earlier' }] },
+        { id: 'm1', role: 'user', content: [{ type: 'text', text: 'hello' }] },
+        { id: 'm2', role: 'user', content: [{ type: 'text', text: 'manual switch' }] },
+      ],
+    }))
+    assert.equal(chunksExplicit.filter(c => c.type === 'text-delta').map(c => c.text).join(''), 'reply-from-local-antigravity@agy2')
+    assert.equal(engines.get('local-antigravity@agy2').opens[0].opts.resumeId, undefined)
+    assert.equal(records.get('sess-1').route, 'local-antigravity@agy2')
+
+    // Advance clock past 20m cooldown & restore primary quota -> primary recovers cleanly.
     clock += 25 * 60_000
     quotaState['local-antigravity'] = 'ok'
     await adapter.closeSession('sess-1', 'idle')
-    const chunks4 = await collectStream(adapter.stream({
+    const chunksRecovered = await collectStream(adapter.stream({
       sessionId: 'sess-1',
       provider: 'local-antigravity',
       model: 'gemini-4-neon',
       messages: [{ id: 'm4', role: 'user', content: [{ type: 'text', text: 'recovered' }] }],
     }))
-    assert.equal(chunks4.filter(c => c.type === 'text-delta').map(c => c.text).join(''), 'reply-from-local-antigravity')
+    assert.equal(chunksRecovered.filter(c => c.type === 'text-delta').map(c => c.text).join(''), 'reply-from-local-antigravity')
     assert.equal(records.get('sess-1').route, 'local-antigravity')
 
-    // One-shot ask() also fails over cleanly when primary hits quota.
+    // One-shot ask() on primary hitting quota also rejects and NEVER auto-routes to healthy @agy2.
     quotaState['local-antigravity'] = 'quota'
-    quotaState['local-antigravity@agy2'] = 'ok'
-    pool.clear('local-antigravity@agy2')
-    const askReply = await adapter.ask('sess-ask', {
-      route: 'local-antigravity',
-      model: 'gemini-4-neon',
-      system: 'sys',
-      prompt: 'decide',
-    })
-    assert.equal(askReply, 'reply-from-local-antigravity@agy2')
+    const agy2PromptsBeforeAsk = engines.get('local-antigravity@agy2').prompts.length
+    await assert.rejects(
+      () => adapter.ask('sess-ask', {
+        route: 'local-antigravity',
+        model: 'gemini-4-neon',
+        system: 'sys',
+        prompt: 'decide',
+      }),
+      error => error.code === 'LOCAL_AGENT_QUOTA',
+    )
+    assert.equal(engines.get('local-antigravity@agy2').prompts.length, agy2PromptsBeforeAsk, 'ask() must never auto-fail over to @agy2')
   } finally {
     await adapter.dispose()
     rmSync(home, { recursive: true, force: true })
   }
 })
 
-test('LocalAgentAdapter does NOT replay mid-stream after partial output on LOCAL_AGENT_QUOTA, and arms failover for next turn', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'dsb-failover-partial-'))
+test('LocalAgentAdapter does NOT replay mid-stream or switch accounts on subsequent turns after partial output on LOCAL_AGENT_QUOTA', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'dsb-cooldown-partial-'))
   const clock = Date.parse('2026-12-10T06:00:00.000Z')
-  const pool = new QuotaFailoverPool({ now: () => clock })
+  const pool = new QuotaCooldownTracker({ now: () => clock })
   const profiles = [{ id: 'agy2', baseRoute: 'local-antigravity', name: 'AGY 2' }]
-  const routes = ['local-antigravity', 'local-antigravity@agy2']
   const records = new Map()
-  const armedEvents = []
   let backupPrompts = 0
 
   const adapter = new LocalAgentAdapter({
@@ -392,14 +353,9 @@ test('LocalAgentAdapter does NOT replay mid-stream after partial output on LOCAL
       session.push({ type: 'text', text: 'backup reply' })
       session.push({ type: 'done' })
     }),
-    resolveQuotaRoute: (requestedRoute, opts) => pool.selectRoute(requestedRoute, {
-      ...opts,
-      candidates: routes,
-      signInState: () => true,
-    }),
-    onQuotaExhausted: (route, { error } = {}) => { pool.markExhausted(route, { error }) },
-    onQuotaHealthy: route => pool.markHealthy(route),
-    onQuotaFailover: info => armedEvents.push(info),
+    checkQuotaCooldown: (requestedRoute, opts) => pool.statusOf(requestedRoute, opts),
+    onQuotaExhausted: (route, { model, error } = {}) => { pool.markExhausted(route, { model, error }) },
+    onQuotaHealthy: (route, { model, generation } = {}) => pool.markHealthy(route, { model, generation }),
     record: sid => records.get(sid),
     saveRecord: (sid, rec) => records.set(sid, rec),
     presetFor: () => 'workspace-write',
@@ -425,13 +381,27 @@ test('LocalAgentAdapter does NOT replay mid-stream after partial output on LOCAL
     )
     assert.equal(partialChunks.some(c => c.type === 'text-delta' && c.text === 'partial answer '), true)
     assert.equal(backupPrompts, 0, 'must not silently re-run prompt on backup after partial output')
-    assert.equal(pool.isCoolingDown('local-antigravity'), true)
-    assert.equal(armedEvents.some(e => e.armedForNextTurn === true && e.toRoute === 'local-antigravity@agy2'), true)
+    assert.equal(pool.isCoolingDown('local-antigravity', { model: 'gemini-4-neon' }), true)
 
-    // Next explicit turn now seamlessly uses backup.
+    // Next turn on primary while still cooling fails fast and NEVER switches to @agy2.
+    await assert.rejects(
+      () => collectStream(adapter.stream({
+        sessionId: 'sess-partial',
+        provider: 'local-antigravity',
+        model: 'gemini-4-neon',
+        messages: [
+          { id: 'p1', role: 'user', content: [{ type: 'text', text: 'run' }] },
+          { id: 'p2', role: 'user', content: [{ type: 'text', text: 'continue' }] },
+        ],
+      })),
+      err => err.code === 'LOCAL_AGENT_QUOTA',
+    )
+    assert.equal(backupPrompts, 0, 'must never automatically switch to @agy2 on subsequent turns')
+
+    // Explicit switch to @agy2 works when requested by the user.
     const nextChunks = await collectStream(adapter.stream({
       sessionId: 'sess-partial',
-      provider: 'local-antigravity',
+      provider: 'local-antigravity@agy2',
       model: 'gemini-4-neon',
       messages: [
         { id: 'p1', role: 'user', content: [{ type: 'text', text: 'run' }] },
@@ -517,9 +487,9 @@ test('Antigravity and Devin named profile isolation contracts + profile fork cap
       assert.equal(canForkProfile, true)
       assert.equal(rt.localAgentSupportsFork('local-codex-cli@work'), true)
 
-      // Adding a new healthy same-engine profile lifts bots blocked on LOCAL_AGENT_QUOTA.
+      // Adding a new healthy same-engine profile must NOT unblock bots blocked on another account's LOCAL_AGENT_QUOTA.
       await rt.localAgentsEndpoint('local-agent-profile-add', { baseRoute: 'local-codex-cli', name: 'Backup' })
-      assert.equal(rt.state.bots.b1.blocked, undefined)
+      assert.deepEqual(rt.state.bots.b1.blocked, { code: 'LOCAL_AGENT_QUOTA', provider: 'local-codex-cli' })
     } finally {
       for (const dispose of effects) await dispose?.()
     }
@@ -571,8 +541,7 @@ test('models agent/request-error short-circuits LOCAL_AGENT_QUOTA without spinni
 // turn would pick the rate-limited account again.
 function raceHarness(home, { handler }) {
   const records = new Map()
-  const pool = new QuotaFailoverPool({ now: () => Date.parse('2026-12-10T06:00:00.000Z') })
-  const routes = ['local-antigravity', 'local-antigravity@agy2']
+  const pool = new QuotaCooldownTracker({ now: () => Date.parse('2026-12-10T06:00:00.000Z') })
   const adapter = new LocalAgentAdapter({
     home,
     rt: { warn() {}, noteLocalAgentEvent() {} },
@@ -580,15 +549,10 @@ function raceHarness(home, { handler }) {
     customAgents: () => [],
     findExecutable: () => '/usr/bin/agy',
     spawnEngine: (_kind, route) => fakeEngine(route, handler),
-    resolveQuotaRoute: (requestedRoute, opts) => pool.selectRoute(requestedRoute, {
-      ...opts,
-      candidates: routes,
-      signInState: () => true,
-    }),
+    checkQuotaCooldown: (requestedRoute, opts) => pool.statusOf(requestedRoute, opts),
     quotaEpochOf: route => pool.generationOf(route),
     onQuotaExhausted: (route, { error } = {}) => { pool.markExhausted(route, { error }) },
     onQuotaHealthy: (route, { generation } = {}) => pool.markHealthy(route, { generation }),
-    onQuotaFailover: () => {},
     record: sid => records.get(sid),
     saveRecord: (sid, rec) => records.set(sid, rec),
     presetFor: () => 'workspace-write',
@@ -640,26 +604,24 @@ test('a late healthy stream completion does not erase a fresher cooldown written
     }))
     // Let A start and hold inside the gate.
     await sleep(30)
-    // B hits quota on the same account; its failover retry runs on the backup account.
-    const turnB = collectStream(adapter.stream({
-      sessionId: 'sess-b',
-      provider: 'local-antigravity',
-      model: 'gemini-4-neon',
-      messages: [{ id: 'b1', role: 'user', content: [{ type: 'text', text: 'fast turn' }] }],
-    }))
-    await turnB
+    // B hits quota on the same account and rejects without failing over to @agy2.
+    await assert.rejects(
+      () => collectStream(adapter.stream({
+        sessionId: 'sess-b',
+        provider: 'local-antigravity',
+        model: 'gemini-4-neon',
+        messages: [{ id: 'b1', role: 'user', content: [{ type: 'text', text: 'fast turn' }] }],
+      })),
+      err => err.code === 'LOCAL_AGENT_QUOTA',
+    )
     assert.equal(pool.isCoolingDown('local-antigravity'), true, 'B wrote the cooldown')
     // A finishes successfully only now — its health report is stale evidence.
     releaseA()
     const chunksA = await turnA
     assert.equal(chunksA.filter(c => c.type === 'text-delta').map(c => c.text).join(''), 'half reply rest of reply')
     assert.equal(pool.isCoolingDown('local-antigravity'), true, 'the fresher cooldown survives the late success')
-    // And the pool keeps routing away from the rate-limited account.
-    const picked = pool.selectRoute('local-antigravity', {
-      candidates: ['local-antigravity', 'local-antigravity@agy2'],
-      signInState: () => true,
-    })
-    assert.equal(picked.route, 'local-antigravity@agy2')
+    assert.equal(pool.statusOf('local-antigravity')?.coolingDown, true)
+    assert.equal(pool.statusOf('local-antigravity@agy2'), null)
   } finally {
     await adapter.dispose()
     rmSync(home, { recursive: true, force: true })
@@ -675,10 +637,7 @@ test('a late healthy auxiliary ask does not erase a fresher cooldown written by 
   const { adapter, pool } = raceHarness(home, {
     handler: async (session) => {
       if (session.acpSessionId.startsWith('local-antigravity@agy2')) {
-        // The backup account always serves.
-        session.push({ type: 'text', text: 'backup-decision' })
-        session.push({ type: 'done' })
-        return
+        throw new Error('ask must never auto-fail over to local-antigravity@agy2')
       }
       primaryStarted += 1
       if (primaryStarted === 1) {
@@ -701,9 +660,8 @@ test('a late healthy auxiliary ask does not erase a fresher cooldown written by 
     const askB = adapter.ask('sess-side-b', {
       route: 'local-antigravity', model: 'gemini-4-neon', system: 'sys', prompt: 'decide fast',
     })
-    // B hit quota on the primary and failed over to the backup account.
-    const replyB = await askB
-    assert.equal(replyB, 'backup-decision', 'B failed over to the backup account')
+    // B hit quota on the primary and rejects without failing over to @agy2.
+    await assert.rejects(() => askB, err => err.code === 'LOCAL_AGENT_QUOTA')
     assert.equal(pool.isCoolingDown('local-antigravity'), true, 'B wrote the cooldown')
     releaseA()
     const replyA = await askA
@@ -715,14 +673,12 @@ test('a late healthy auxiliary ask does not erase a fresher cooldown written by 
   }
 })
 
-// Regression: when every signed-in account of the same-engine pool sits in cooldown,
-// the adapter must fail fast BEFORE spawning a CLI or sending a prompt — re-hitting
-// the rate-limited accounts only burns them further and delays the error the user
-// needs. The error names the earliest known recovery moment.
+// Regression: when a requested account sits in cooldown, the adapter must fail fast
+// BEFORE spawning a CLI or sending a prompt (and without falling over to any sibling
+// account). The error names the known recovery moment.
 function allCoolingHarness(home) {
   const records = new Map()
-  const pool = new QuotaFailoverPool({ now: () => Date.parse('2026-12-10T06:00:00.000Z') })
-  const routes = ['local-antigravity', 'local-antigravity@agy2']
+  const pool = new QuotaCooldownTracker({ now: () => Date.parse('2026-12-10T06:00:00.000Z') })
   const engines = new Map()
   const adapter = new LocalAgentAdapter({
     home,
@@ -738,26 +694,16 @@ function allCoolingHarness(home) {
       engines.set(route, eng)
       return eng
     },
-    resolveQuotaRoute: (requestedRoute, opts) => pool.selectRoute(requestedRoute, {
-      ...opts,
-      candidates: routes,
-      signInState: () => true,
-    }),
+    checkQuotaCooldown: (requestedRoute, opts) => pool.statusOf(requestedRoute, opts),
     quotaEpochOf: route => pool.generationOf(route),
     onQuotaExhausted: (route, { error } = {}) => { pool.markExhausted(route, { error }) },
     onQuotaHealthy: (route, { generation } = {}) => pool.markHealthy(route, { generation }),
-    onQuotaFailover: () => {},
-    formatQuotaExhausted: (requestedRoute, { triedRoutes } = {}) => {
-      let earliestResetAt = null
-      for (const route of routes) {
-        const active = pool.cooldownOf(route)
-        if (active && (earliestResetAt === null || active.cooldownUntil < earliestResetAt)) earliestResetAt = active.cooldownUntil
-      }
-      return pool.formatAllExhaustedMessage({
-        engineName: 'Antigravity',
-        triedNames: [...(triedRoutes ?? [])],
-        earliestResetAt,
-        lastMessage: '',
+    formatQuotaExhausted: (requestedRoute, { model, error } = {}) => {
+      const active = pool.cooldownOf(requestedRoute, { model })
+      return pool.formatExhaustedMessage({
+        accountName: 'Antigravity',
+        resetAt: active?.cooldownUntil ?? null,
+        lastMessage: error?.message ?? '',
       })
     },
     record: sid => records.get(sid),
@@ -774,15 +720,14 @@ function allCoolingHarness(home) {
   return { adapter, pool, engines, spawnCounts }
 }
 
-test('a fully cooling pool fails a stream fast without spawning any CLI, naming the recovery window', async () => {
+test('a cooling account fails a stream fast without spawning any CLI or sibling account, naming the recovery window', async () => {
   const home = mkdtempSync(join(tmpdir(), 'dsb-failfast-stream-'))
   const { adapter, pool, engines, spawnCounts } = allCoolingHarness(home)
   try {
-    // Both pool members have just proven rate-limited.
+    // Primary is rate-limited; sibling @agy2 stays healthy and must NOT be spawned.
     pool.markExhausted('local-antigravity', { error: { message: 'Resets in 20m' } })
-    pool.markExhausted('local-antigravity@agy2', { error: { message: 'Resets in 35m' } })
     assert.equal(pool.isCoolingDown('local-antigravity'), true)
-    assert.equal(pool.isCoolingDown('local-antigravity@agy2'), true)
+    assert.equal(pool.isCoolingDown('local-antigravity@agy2'), false)
 
     await assert.rejects(
       () => collectStream(adapter.stream({
@@ -794,26 +739,25 @@ test('a fully cooling pool fails a stream fast without spawning any CLI, naming 
       (error) => {
         assert.equal(error.code, 'LOCAL_AGENT_QUOTA')
         assert.match(error.message, /out of quota/i)
-        assert.match(error.message, /earliest cooldown ends in/i)
+        assert.match(error.message, /cooldown ends in/i)
         return true
       },
     )
     const counts = spawnCounts()
-    assert.equal(counts.opens, 0, `no CLI may start while the whole pool cools, got ${counts.opens} opens`)
-    assert.equal(counts.prompts, 0, `no prompt may go out while the whole pool cools, got ${counts.prompts} prompts`)
-    void engines
+    assert.equal(counts.opens, 0, `no CLI may start while the requested account cools, got ${counts.opens} opens`)
+    assert.equal(counts.prompts, 0, `no prompt may go out while the requested account cools, got ${counts.prompts} prompts`)
+    assert.equal(engines.has('local-antigravity@agy2'), false)
   } finally {
     await adapter.dispose()
     rmSync(home, { recursive: true, force: true })
   }
 })
 
-test('a fully cooling pool fails an auxiliary ask fast without spawning any CLI, naming the recovery window', async () => {
+test('a cooling account fails an auxiliary ask fast without spawning any CLI or sibling account, naming the recovery window', async () => {
   const home = mkdtempSync(join(tmpdir(), 'dsb-failfast-ask-'))
-  const { adapter, pool, spawnCounts } = allCoolingHarness(home)
+  const { adapter, pool, engines, spawnCounts } = allCoolingHarness(home)
   try {
     pool.markExhausted('local-antigravity', { error: { message: 'Resets in 20m' } })
-    pool.markExhausted('local-antigravity@agy2', { error: { message: 'Resets in 35m' } })
 
     await assert.rejects(
       () => adapter.ask('sess-side-fast', {
@@ -822,13 +766,14 @@ test('a fully cooling pool fails an auxiliary ask fast without spawning any CLI,
       (error) => {
         assert.equal(error.code, 'LOCAL_AGENT_QUOTA')
         assert.match(error.message, /out of quota/i)
-        assert.match(error.message, /earliest cooldown ends in/i)
+        assert.match(error.message, /cooldown ends in/i)
         return true
       },
     )
     const counts = spawnCounts()
-    assert.equal(counts.opens, 0, `no CLI may start while the whole pool cools, got ${counts.opens} opens`)
-    assert.equal(counts.prompts, 0, `no prompt may go out while the whole pool cools, got ${counts.prompts} prompts`)
+    assert.equal(counts.opens, 0, `no CLI may start while the requested account cools, got ${counts.opens} opens`)
+    assert.equal(counts.prompts, 0, `no prompt may go out while the requested account cools, got ${counts.prompts} prompts`)
+    assert.equal(engines.has('local-antigravity@agy2'), false)
   } finally {
     await adapter.dispose()
     rmSync(home, { recursive: true, force: true })
@@ -838,8 +783,7 @@ test('a fully cooling pool fails an auxiliary ask fast without spawning any CLI,
 test('a lone signed-in account in cooldown fails fast consistently, while a healthy one is never blocked', async () => {
   const home = mkdtempSync(join(tmpdir(), 'dsb-failfast-single-'))
   const records = new Map()
-  const pool = new QuotaFailoverPool({ now: () => Date.parse('2026-12-10T06:00:00.000Z') })
-  const routes = ['local-antigravity']
+  const pool = new QuotaCooldownTracker({ now: () => Date.parse('2026-12-10T06:00:00.000Z') })
   const engines = new Map()
   const adapter = new LocalAgentAdapter({
     home,
@@ -855,26 +799,16 @@ test('a lone signed-in account in cooldown fails fast consistently, while a heal
       engines.set(route, eng)
       return eng
     },
-    resolveQuotaRoute: (requestedRoute, opts) => pool.selectRoute(requestedRoute, {
-      ...opts,
-      candidates: routes,
-      signInState: () => true,
-    }),
+    checkQuotaCooldown: (requestedRoute, opts) => pool.statusOf(requestedRoute, opts),
     quotaEpochOf: route => pool.generationOf(route),
     onQuotaExhausted: (route, { error } = {}) => { pool.markExhausted(route, { error }) },
     onQuotaHealthy: (route, { generation } = {}) => pool.markHealthy(route, { generation }),
-    onQuotaFailover: () => {},
-    formatQuotaExhausted: (requestedRoute, { triedRoutes } = {}) => {
-      let earliestResetAt = null
-      for (const route of routes) {
-        const active = pool.cooldownOf(route)
-        if (active && (earliestResetAt === null || active.cooldownUntil < earliestResetAt)) earliestResetAt = active.cooldownUntil
-      }
-      return pool.formatAllExhaustedMessage({
-        engineName: 'Antigravity',
-        triedNames: [...(triedRoutes ?? [])],
-        earliestResetAt,
-        lastMessage: '',
+    formatQuotaExhausted: (requestedRoute, { model, error } = {}) => {
+      const active = pool.cooldownOf(requestedRoute, { model })
+      return pool.formatExhaustedMessage({
+        accountName: 'Antigravity',
+        resetAt: active?.cooldownUntil ?? null,
+        lastMessage: error?.message ?? '',
       })
     },
     record: sid => records.get(sid),
@@ -922,4 +856,30 @@ test('a lone signed-in account in cooldown fails fast consistently, while a heal
     await adapter.dispose()
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+test('QuotaCooldownTracker generation guard protects model-scoped cooldowns from un-modeled markHealthy while letting modeled success clear stale route-level cooldowns', () => {
+  const clock = Date.parse('2026-12-10T06:00:00.000Z')
+  const pool = new QuotaCooldownTracker({ now: () => clock })
+
+  // 1. Un-modeled request starts before model M1 exhausts quota -> generation must change and block clear.
+  const genBefore = pool.generationOf('local-antigravity')
+  pool.markExhausted('local-antigravity', { model: 'claude-opus-4-6-thinking', error: { message: 'Resets in 20m' } })
+  assert.notEqual(pool.generationOf('local-antigravity'), genBefore)
+  pool.markHealthy('local-antigravity', { generation: genBefore })
+  assert.equal(pool.isCoolingDown('local-antigravity', { model: 'claude-opus-4-6-thinking' }), true)
+
+  // 2. Even an un-modeled request that started AFTER M1 exhausted quota must not sweep M1's cooldown.
+  const genAfter = pool.generationOf('local-antigravity')
+  pool.markHealthy('local-antigravity', { generation: genAfter })
+  assert.equal(pool.isCoolingDown('local-antigravity', { model: 'claude-opus-4-6-thinking' }), true)
+
+  // 3. A stale un-modeled route-level cooldown IS cleared by a modeled success whose generation matches,
+  //    while sibling model M1's isolated cooldown stays intact.
+  pool.markExhausted('local-antigravity', { error: { message: 'Resets in 10m' } })
+  assert.equal(pool.isCoolingDown('local-antigravity', { model: 'gemini-3-pro' }), true)
+  const geminiGen = pool.generationOf('local-antigravity', { model: 'gemini-3-pro' })
+  pool.markHealthy('local-antigravity', { model: 'gemini-3-pro', generation: geminiGen })
+  assert.equal(pool.isCoolingDown('local-antigravity', { model: 'gemini-3-pro' }), false, 'modeled success clears stale route-level cooldown')
+  assert.equal(pool.isCoolingDown('local-antigravity', { model: 'claude-opus-4-6-thinking' }), true, 'sibling model cooldown stays preserved')
 })
