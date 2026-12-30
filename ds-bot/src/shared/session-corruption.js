@@ -2,7 +2,7 @@
 // Kept dependency-free so both Node host/CLI modules and browser bundles can import it.
 
 export const OFFLINE_REPAIR_DOCS_URL = 'https://github.com/lininn/ds-bot-control/blob/main/docs/known-issues.md#a-bot-session-will-not-open-toolresult-is-outside-an-open-turn-or-out-of-step-orphan-toolresult'
-export const OFFLINE_REPAIR_DSH_VERSION = '0.4.0-rc.1'
+export const OFFLINE_REPAIR_DSH_VERSION = '0.4.0-rc.2'
 export const OFFLINE_REPAIR_CORDIS_VERSION = '4.3.0'
 export const REMOTE_CORRUPT_SESSION_MESSAGE = 'This session log is corrupt and quarantined read-only on your computer. Open DS Bot on your computer to view offline recovery instructions.'
 

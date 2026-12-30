@@ -1,7 +1,7 @@
 import semver from 'semver'
 import host from '@deepseek-ai/dsh-tools/package.json' with { type: 'json' }
 
-const minimum = '0.4.0-rc.1'
+const minimum = '0.4.0-rc.2'
 const required = ['@deepseek-ai/schemastery']
 const missing = required.filter(name => {
   try {
