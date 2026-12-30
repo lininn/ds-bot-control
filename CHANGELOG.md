@@ -2,6 +2,24 @@
 
 All notable changes to DS Bot are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can contain breaking changes.
 
+## [0.8.0] - 2026-12-31
+
+### Added
+
+- **DeepSeek Harness 0.4**: upgraded the pinned DSH from `0.2.2-rc.5` to `0.4.0-rc.2` across the plugin, desktop app, web shell, Docker images and test harness, with Code Mode v3 (Layered mode, `tool_search` rendering, reworked sandbox, session store and projection) and the DSH 0.4 compatibility layer (`NativeToolRegistry`, session-controller events, workspace session deletion, webserver entry URLs, CUA runtime packages, Node.js 24.24 primary runtime).
+- **Local agents**: Claude local agent now streams `content_block_delta` output incrementally instead of buffering the whole reply; Tier 2 MCP core tools are promoted; local CLI sessions stay alive for 45 minutes.
+- **Performance**: fingerprint-gated tool sync and bounded LRU note cache in `store.save()`, indexed coordination-db queries with cached statements and bounded WAL, host event-loop and memory bounds, concurrent read-only tool calls, faster cold catalog and live poll handling, and long-chat/client streaming reflow fixes.
+
+### Changed
+
+- **Local agent quota handling**: replaced cross-account automatic quota failover with single-account cooldown and fast-fail notices (`#4938`).
+
+### Fixed
+
+- **Reply latency**: provider-gate dead-lease recovery (10-minute idle lease) with re-entry guards, fixing hung streams when concurrency drops to 1; delivery flush guard and immediate steer unblock.
+- **Local proxy**: system proxy lookups use a stable cache key, negative-cache failures, and cool down bad candidates instead of blocking sends for seconds.
+- **Send and upload resilience**: desktop and web sends no longer wait on cold archive scans (`#4195`/`#4197`); MaaS 400001 responses retry cleanly.
+
 ## [0.7.3] - 2026-12-23
 
 ### Added

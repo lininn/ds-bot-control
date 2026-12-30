@@ -106819,6 +106819,38 @@ function SettingsDialog({ page, id, roster, actions: hostActions, useUpdate, lea
 // src/shared/release-notes-generated.js
 var RELEASE_NOTES = [
   {
+    "version": "0.8.0",
+    "date": "2026-12-31",
+    "notes": {
+      "zh": {
+        "items": [
+          "升级 DeepSeek Harness 0.4 与 Code Mode v3",
+          "Claude 本地 Agent 边生成边显示，不再等整段完成",
+          "修复并发拥塞时请求被卡住、回复变慢",
+          "本地代理超时会快速失败并记住坏代理",
+          "本地 Agent 配额冷却改为快速提示，不再自动切换账号",
+          "长对话、群聊和滚动更流畅",
+          "修复本地工具调用与插话打断的卡顿",
+          "保留远程控制、网页版与手机 App"
+        ],
+        "intro": "升级 DeepSeek Harness 0.4，回复更快更稳"
+      },
+      "en": {
+        "items": [
+          "Upgraded DeepSeek Harness to 0.4.0-rc.2 with Code Mode v3",
+          "Claude local agent now streams replies as they arrive",
+          "Fixed stalled requests and slow replies under provider congestion",
+          "Local proxy failures now fail fast and cool down bad proxies",
+          "Local agent quota cooldown shows a quick notice instead of switching accounts",
+          "Smoother long chats, group conversations and scrolling",
+          "Fixed stalls in local tool calls and mid-turn steering",
+          "Kept remote control, web shell and phone app"
+        ],
+        "intro": "Upgrades to DeepSeek Harness 0.4 and faster replies"
+      }
+    }
+  },
+  {
     "version": "0.7.3",
     "date": "2026-12-23",
     "notes": {
