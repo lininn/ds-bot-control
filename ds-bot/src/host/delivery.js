@@ -536,7 +536,13 @@ export function install(rt) {
             if (typeof agent.appendNote === 'function') {
               agent.appendNote(message, { idempotencyKey: idemKey })
               enqueued = true
-              await ctx.sessions.flush(agent.session)
+              const flushed = await ctx.sessions.flush(agent.session)
+              if (flushed === false) {
+                throw Object.assign(
+                  new Error(`Session flush for ${targetSessionId} returned false`),
+                  { code: 'session/flush-failed', delivered: true, sessionId: targetSessionId },
+                )
+              }
             }
           })
         }
@@ -549,7 +555,13 @@ export function install(rt) {
           else agent.followup(message, { idempotencyKey: idemKey })
           enqueued = true
           rt.notePendingDelivery?.(targetSessionId, { exchangeId, transferId: resolvedTransferId, role, work, replyTo, ...(taskId ? { taskId } : {}) })
-          await ctx.sessions.flush(agent.session)
+          const flushed = await ctx.sessions.flush(agent.session)
+          if (flushed === false) {
+            throw Object.assign(
+              new Error(`Session flush for ${targetSessionId} returned false`),
+              { code: 'session/flush-failed', delivered: true, sessionId: targetSessionId },
+            )
+          }
         })
       }
     } catch (error) {

@@ -28312,6 +28312,16 @@ function runStatsOf(values) {
   }
   return shown;
 }
+function mainViewSessionOf(list) {
+  const byId = list?.byId;
+  if (!byId || typeof byId !== "object") return void 0;
+  for (const key in byId) {
+    if (!Object.hasOwn(byId, key)) continue;
+    const session = byId[key];
+    if ((session?.retainedBy?.mainView ?? 0) > 0) return session;
+  }
+  return void 0;
+}
 var MENTION_ORIGIN, DRIVE_BACKSLASH_PATH, isEscaped, lineEnd, isBlankLine, WINDOWS_DRIVE_LINK_RE, MAX_DATE_MS, dateFormatters, clock, midnight, daysBefore, contentText, HEADER, currentPart, SCHEDULE_CHANGE_FIRST_LINE, isScheduleChangeText, stripHeader, toolName, RELAY_ROLES, isRelayContext, stepShows, stepHasReasoning, relayPart, formatTokens;
 var init_text = __esm({
   "src/client/text.js"() {
@@ -29708,6 +29718,46 @@ function deepEqual(a, b2) {
 function shareField(nextVal, prevVal) {
   if (prevVal === void 0) return nextVal;
   return deepEqual(nextVal, prevVal) ? prevVal : nextVal;
+}
+function shareMap(next, prev) {
+  if (next === null || typeof next !== "object" || Array.isArray(next)) return next;
+  if (prev === null || typeof prev !== "object" || Array.isArray(prev)) return next;
+  const nextKeys = Object.keys(next);
+  const prevKeys = Object.keys(prev);
+  let allSame = nextKeys.length === prevKeys.length;
+  const out = {};
+  for (let i = 0; i < nextKeys.length; i += 1) {
+    const key = nextKeys[i];
+    if (Object.hasOwn(prev, key)) {
+      const kept = deepEqual(next[key], prev[key]) ? prev[key] : next[key];
+      out[key] = kept;
+      if (allSame && !Object.is(kept, prev[key])) allSame = false;
+    } else {
+      out[key] = next[key];
+      allSame = false;
+    }
+  }
+  return allSame ? prev : out;
+}
+function shareScopedMap(next, prev, mapKeys) {
+  if (next === null || typeof next !== "object" || Array.isArray(next)) return next;
+  if (prev === null || typeof prev !== "object" || Array.isArray(prev)) return next;
+  const nextKeys = Object.keys(next);
+  const prevKeys = Object.keys(prev);
+  let allSame = nextKeys.length === prevKeys.length;
+  const out = {};
+  for (let i = 0; i < nextKeys.length; i += 1) {
+    const key = nextKeys[i];
+    if (Object.hasOwn(prev, key)) {
+      const kept = mapKeys.has(key) ? shareMap(next[key], prev[key]) : deepEqual(next[key], prev[key]) ? prev[key] : next[key];
+      out[key] = kept;
+      if (allSame && !Object.is(kept, prev[key])) allSame = false;
+    } else {
+      out[key] = next[key];
+      allSame = false;
+    }
+  }
+  return allSame ? prev : out;
 }
 function shareByIdList(nextList, prevList, prevById) {
   if (!Array.isArray(nextList)) return [];
@@ -32660,16 +32710,16 @@ function createTeamStore({
   const update = createSource({ available: false, phase: "idle" });
   const questionDrafts = createQuestionDrafts({ storage });
   const memoryNews = createSource({});
-  let memoryNewsKey;
+  let lastMemoryNews;
   const noteMemoryNews = (next) => {
-    const key = JSON.stringify(next);
-    if (key === memoryNewsKey) return;
-    const opening = memoryNewsKey === void 0;
-    memoryNewsKey = key;
+    if (lastMemoryNews !== void 0 && deepEqual(next, lastMemoryNews)) return false;
+    const opening = lastMemoryNews === void 0;
+    lastMemoryNews = next;
     memoryNews.set((state) => Object.fromEntries(Object.entries(next).map(([id, entry]) => [
       id,
       state[id]?.at === entry.at ? state[id] : { ...entry, seen: opening ? 0 : Date.now() }
     ])));
+    return true;
   };
   const partFor = (id) => partForRoster(roster.getSnapshot(), id);
   const seenKey = (id) => seenKeyOf(roster.getSnapshot(), id);
@@ -32937,6 +32987,20 @@ function createAvatarRefCache(call2) {
 
 // src/client/team-core/pull.js
 init_i18n();
+var WORK_MAP_KEYS = /* @__PURE__ */ new Set(["bots", "agents", "rooms", "delegations", "waiting", "turns", "steered", "canBackground"]);
+var COMPUTER_MAP_KEYS = /* @__PURE__ */ new Set(["bots", "asks", "holds"]);
+function hasNonTailRosterDiff(changed, prevTails) {
+  const keys = Object.keys(changed);
+  if (keys.length === 0) return false;
+  if (keys.some((key) => key !== "botTails")) return true;
+  const nextTails = changed.botTails;
+  if (!nextTails || typeof nextTails !== "object") return true;
+  if (!prevTails || typeof prevTails !== "object") return true;
+  for (const id of Object.keys(nextTails)) {
+    if (!Object.hasOwn(prevTails, id)) return true;
+  }
+  return false;
+}
 var LIVE_ROSTER_FIELDS = [
   { key: "readOnly", mode: "nullable", fallback: null },
   { key: "secretStore", mode: "json", fallback: {} },
@@ -33009,6 +33073,7 @@ function createTeamPull({
   let avatarIncomplete = false;
   let liveKey;
   let appliedRosterLiveKey;
+  let lastSessionQueues;
   const pull = async () => {
     const order = ++pulls;
     const known = roster.getSnapshot();
@@ -33025,29 +33090,62 @@ function createTeamPull({
     const prevLiveKey = appliedRosterLiveKey;
     const liveSame = liveKey !== void 0 && value.liveKey !== void 0 && value.liveKey === liveKey;
     if (value.liveKey !== void 0) liveKey = value.liveKey;
+    let nonTailLiveChanged = false;
     if (!liveSame) {
-      if (value.activity !== void 0 && !deepEqual(value.activity, activity.getSnapshot())) {
-        activity.set(value.activity);
+      if (value.activity !== void 0) {
+        const prevActivity = activity.getSnapshot();
+        const nextActivity = shareMap(value.activity, prevActivity);
+        if (nextActivity !== prevActivity) {
+          activity.set(nextActivity);
+          nonTailLiveChanged = true;
+        }
       }
-      if (value.work !== void 0 && !deepEqual(value.work, work.getSnapshot())) {
-        work.set(value.work);
+      if (value.work !== void 0) {
+        const prevWork = work.getSnapshot();
+        const nextWork = shareScopedMap(value.work, prevWork, WORK_MAP_KEYS);
+        if (nextWork !== prevWork) {
+          work.set(nextWork);
+          nonTailLiveChanged = true;
+        }
       }
-      if (value.computerLive !== void 0 && !deepEqual(value.computerLive, computer.getSnapshot())) {
-        computer.set(value.computerLive);
+      if (value.computerLive !== void 0) {
+        const prevComputer = computer.getSnapshot();
+        const nextComputer = shareScopedMap(value.computerLive, prevComputer, COMPUTER_MAP_KEYS);
+        if (nextComputer !== prevComputer) {
+          computer.set(nextComputer);
+          nonTailLiveChanged = true;
+        }
       }
-      if (value.memoryNews !== void 0) store.noteMemoryNews(value.memoryNews);
-      onLiveValue?.(value);
+      if (value.memoryNews !== void 0 && store.noteMemoryNews(value.memoryNews) === true) {
+        nonTailLiveChanged = true;
+      }
+      let nextLiveValue = value;
+      if (value.sessionQueues !== void 0) {
+        const nextQueues = shareMap(value.sessionQueues, lastSessionQueues);
+        if (nextQueues !== lastSessionQueues) {
+          lastSessionQueues = nextQueues;
+          nonTailLiveChanged = true;
+        }
+        nextLiveValue = { ...value, sessionQueues: nextQueues };
+      } else {
+        lastSessionQueues = void 0;
+      }
+      onLiveValue?.(nextLiveValue);
     }
     const current2 = roster.getSnapshot();
     const liveChanged = value.liveKey !== void 0 && value.liveKey !== prevLiveKey;
     const rosterLiveSame = appliedRosterLiveKey !== void 0 && value.liveKey !== void 0 && value.liveKey === appliedRosterLiveKey;
     if (value.unchanged || !avatarIncomplete && value.revision === current2.revision && value.modelsKey === current2.modelsKey) {
+      let rosterUrgent = false;
       if (!rosterLiveSame) {
         const changed = diffLiveRosterFields(value, current2);
-        if (Object.keys(changed).length > 0 && current2.ready) roster.set({ ...current2, ...changed });
+        if (Object.keys(changed).length > 0 && current2.ready) {
+          rosterUrgent = hasNonTailRosterDiff(changed, current2.botTails);
+          roster.set({ ...current2, ...changed });
+        }
         if (value.liveKey !== void 0 && current2.ready) appliedRosterLiveKey = value.liveKey;
       }
-      return liveChanged;
+      return liveChanged ? nonTailLiveChanged || rosterUrgent : false;
     }
     const { state: hydrated, incomplete } = await avatarRefs.hydrate(value);
     if (order < applied) return false;
@@ -33056,13 +33154,17 @@ function createTeamPull({
     const sameState = hydrated.revision === latest.revision && hydrated.modelsKey === latest.modelsKey && latest.ready;
     const avatarsChanged = sameState && ((hydrated.bots ?? []).some((bot) => bot?.avatar?.image !== latest.byId?.[bot.id]?.avatar?.image) || (hydrated.rooms ?? []).some((room2) => room2?.avatar?.image !== latest.roomsById?.[room2.id]?.avatar?.image));
     if (sameState && !avatarsChanged) {
+      let rosterUrgent = false;
       const latestRosterLiveSame = appliedRosterLiveKey !== void 0 && value.liveKey !== void 0 && value.liveKey === appliedRosterLiveKey;
       if (!latestRosterLiveSame) {
         const changed = diffLiveRosterFields(value, latest);
-        if (Object.keys(changed).length > 0) roster.set({ ...latest, ...changed });
+        if (Object.keys(changed).length > 0) {
+          rosterUrgent = hasNonTailRosterDiff(changed, latest.botTails);
+          roster.set({ ...latest, ...changed });
+        }
         if (value.liveKey !== void 0) appliedRosterLiveKey = value.liveKey;
       }
-      return liveChanged;
+      return liveChanged ? nonTailLiveChanged || rosterUrgent : false;
     }
     if (!store.hasSeenRecords()) {
       store.leaveVisits([...hydrated.bots ?? [], ...hydrated.rooms ?? []].map((entry) => entry.id));
@@ -33082,6 +33184,7 @@ function createTeamPull({
     avatarIncomplete = false;
     liveKey = void 0;
     appliedRosterLiveKey = void 0;
+    lastSessionQueues = void 0;
   };
   return { pull, reset, avatarRefs };
 }
@@ -40197,7 +40300,8 @@ function teamActions({ call: call2, after, partFor, roster, ui, live: live2, car
     },
     noteLive: (sessionId, id, entry) => {
       if (sessionId === void 0) return;
-      live2.set((state) => {
+      const update = live2.setBatched ?? live2.set;
+      update((state) => {
         const own = state[sessionId] ?? {};
         const prev = own[id];
         if (entry === null ? prev === void 0 : prev !== void 0 && JSON.stringify({ ...prev, at: 0 }) === JSON.stringify({ ...entry, at: 0 })) return state;
@@ -40208,10 +40312,14 @@ function teamActions({ call: call2, after, partFor, roster, ui, live: live2, car
       });
     },
     noteCards: (sessionId, callIds, delta) => {
-      if (sessionId !== void 0) cards.set((state) => countCards(state, sessionId, callIds, delta));
+      if (sessionId === void 0) return;
+      const update = cards.setBatched ?? cards.set;
+      update((state) => countCards(state, sessionId, callIds, delta));
     },
     noteHeldCard: (sessionId, kind, requestId, delta) => {
-      if (sessionId !== void 0) heldCards.set((state) => countCards(state, sessionId, [heldCardKey(kind, requestId)], delta));
+      if (sessionId === void 0) return;
+      const update = heldCards.setBatched ?? heldCards.set;
+      update((state) => countCards(state, sessionId, [heldCardKey(kind, requestId)], delta));
     },
     readQuestionDraft: (kind, id, subId) => questionDrafts?.readDraft(kind, id, subId) ?? "",
     noteQuestionDraft: (entry) => {
@@ -50485,6 +50593,31 @@ var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primit
 
 // src/client/sidebar-order.js
 init_text();
+function teamActivityStampsJson(roster, list) {
+  const byId = list?.byId;
+  if (!byId || typeof byId !== "object") return "{}";
+  const stamps = {};
+  for (const bot of roster.bots ?? []) {
+    if (bot.id === roster.mainBotId) continue;
+    const id = currentPart(bot);
+    const at3 = activityTime(byId[id]?.updatedAt);
+    if (at3 > 0) stamps[id] = at3;
+  }
+  for (const room2 of roster.rooms ?? []) {
+    const id = currentPart(room2);
+    const at3 = activityTime(byId[id]?.updatedAt);
+    if (at3 > 0) stamps[id] = at3;
+  }
+  for (const agent of roster.agents ?? []) {
+    const ids = Array.isArray(agent.sessions) ? agent.sessions : [];
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i];
+      const at3 = activityTime(byId[id]?.updatedAt);
+      if (at3 > 0) stamps[id] = at3;
+    }
+  }
+  return JSON.stringify(stamps);
+}
 function orderedTeamEntries(roster, updatedAtOf) {
   const entries3 = [
     ...(roster.bots ?? []).filter((bot) => bot.id !== roster.mainBotId).map((item) => ({ kind: "bot", item })),
@@ -80402,10 +80535,18 @@ function NewDivider() {
 }
 function TurnProcessCell({ node, sessionId, turnProcess, useRoster, useUi, useTurnClock, actions }) {
   const open = turnProcess === void 0 || !turnProcess.foldable || turnProcess.open;
-  (0, import_react63.useEffect)(() => {
-    if (!open) turnProcess.setOpen(true);
-  }, [open, turnProcess]);
   const turn = node?.location?.turn?.turn ?? node?.data?.turn;
+  const turnKey = `${sessionId ?? ""}:${turn ?? node?.key ?? ""}`;
+  const openedKeyRef = (0, import_react63.useRef)(null);
+  (0, import_react63.useEffect)(() => {
+    if (open) {
+      if (openedKeyRef.current === turnKey) openedKeyRef.current = null;
+      return;
+    }
+    if (openedKeyRef.current === turnKey) return;
+    openedKeyRef.current = turnKey;
+    turnProcess.setOpen(true);
+  }, [open, turnProcess, turnKey]);
   const start = node?.location?.turn?.start?.time;
   const hidden = useRoster((roster) => isHiddenTurn(roster, sessionId, turn));
   (0, import_react63.useEffect)(() => {
@@ -82770,14 +82911,7 @@ function TeamSidebar(props) {
   const shown = mode !== "hidden" ? mode : heldMode ?? "hidden";
   const leaving = mode === "hidden" && heldMode !== null;
   const wideContent = shown !== "rail";
-  const updated = useSessions((list) => {
-    const stamps = {};
-    for (const id of list.ids) {
-      const at3 = activityTime(list.byId[id]?.updatedAt);
-      if (at3 > 0) stamps[id] = at3;
-    }
-    return JSON.stringify(stamps);
-  });
+  const updated = useSessions((list) => teamActivityStampsJson(roster, list));
   const order = (0, import_react67.useMemo)(() => {
     const stamps = JSON.parse(updated);
     return orderedTeamEntries(roster, (id) => stamps[id]);
@@ -83943,7 +84077,7 @@ function landingPlan({ mainView, roster, isAgentSession: isAgentSession2, last }
 }
 function useLandOnMainBot(roster, useSessions, actions) {
   const mainView = useSessions((list) => {
-    const row = Object.values(list.byId).find((session) => (session?.retainedBy?.mainView ?? 0) > 0);
+    const row = mainViewSessionOf(list);
     return row ? `${row.id}|${row.blank ? 1 : 0}` : "";
   });
   const lastChat = (0, import_react67.useRef)(null);
@@ -108102,6 +108236,7 @@ function trayLabels() {
 // src/client/notification-watcher.js
 var import_react108 = require("react");
 init_i18n();
+init_text();
 var EMPTY_OBJ = Object.freeze({});
 var useEmptyObj = () => EMPTY_OBJ;
 var useEmptyStr = () => "";
@@ -108148,7 +108283,7 @@ function NotificationWatcher({ useSessions, useSessionStatus, useRoster, useWork
   const statuses = useSessionStatus((map) => map);
   const completions = (useBotCompletions ?? useEmptyObj)((value) => value);
   const registryRev = (useRegistry ?? useZero)((value) => value);
-  const viewing = useSessions((list) => Object.values(list.byId).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id ?? null);
+  const viewing = useSessions((list) => mainViewSessionOf(list)?.id ?? null);
   const recentOrderKey = useSessions((list) => botRecentOrderKey(roster, list?.byId));
   const workKey = (useWork ?? useEmptyStr)(workSummaryKey);
   const [systemDark, setSystemDark] = (0, import_react108.useState)(readSystemDark);
@@ -122158,6 +122293,7 @@ var OPENING_CSS = `
 
 // src/client/side-app-opens.js
 var import_react141 = require("react");
+init_text();
 function opensToClaim({ opens, current: current2, hidden, claimed }) {
   if (hidden || current2 === null || opens === null || typeof opens !== "object") return [];
   const entry = opens[current2];
@@ -122169,7 +122305,7 @@ var stillInFront = ({ sessionId, current: current2, hidden }) => hidden !== true
 var WINDOW_CLAIMANT = `w-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 function SideAppOpens({ useRoster, useSessions, actions }) {
   const opens = useRoster((state) => state.sideAppOpens ?? null);
-  const current2 = useSessions((list) => Object.values(list.byId).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id ?? null);
+  const current2 = useSessions((list) => mainViewSessionOf(list)?.id ?? null);
   const [visibleTick, setVisibleTick] = (0, import_react141.useState)(0);
   const claimed = (0, import_react141.useRef)(/* @__PURE__ */ new Set());
   const retryTimers = (0, import_react141.useRef)(/* @__PURE__ */ new Map());
@@ -122232,6 +122368,7 @@ function SideAppOpens({ useRoster, useSessions, actions }) {
 // src/client/overlays.js
 var import_react142 = require("react");
 var import_react_dom25 = require("react-dom");
+init_text();
 var DIALOG_EXIT_MS2 = 160;
 var MENU_EXIT_MS4 = 120;
 var useDefaultFrame = () => ({ viewport: typeof window === "undefined" ? 0 : window.innerWidth, sidebarWidth: FALLBACK_SIDEBAR_WIDTH, collapsedWidth: 0 });
@@ -122254,7 +122391,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
   const frameSnap = useReadFrame((value) => value);
   const pref = useReadSidebarPref((value) => value);
   const updateNotesUrl = useReadUpdate((value) => value?.notesUrl ?? null);
-  const current2 = useSessions((list) => Object.values(list.byId).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id ?? null);
+  const current2 = useSessions((list) => mainViewSessionOf(list)?.id ?? null);
   const previous = (0, import_react142.useRef)(current2);
   (0, import_react142.useEffect)(() => {
     if (previous.current === current2) return;
@@ -124731,7 +124868,7 @@ ${rules.join("\n")}` : rules.join("\n");
       style.remove();
     };
   };
-  const shownSessionId = () => Object.values(ctx.sessions.list.getSnapshot().byId ?? {}).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id;
+  const shownSessionId = () => mainViewSessionOf(ctx.sessions.list.getSnapshot())?.id;
   const installTheme = () => {
     const style = installStyles("", "theme");
     const look = installStyles("", "appearance");
@@ -124771,12 +124908,14 @@ ${rules.join("\n")}` : rules.join("\n");
       observer2.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
       observer2.observe(document.head, { childList: true, subtree: true, characterData: true });
     }
+    let lastShown;
     const render = () => {
       const snapshot = roster.getSnapshot();
       const prefs = snapshot.ready ? snapshot.prefs ?? {} : savedPrefs;
       const themes = themesOf(prefs);
       const id = themes[prefs.theme] ? prefs.theme : "deepseek";
       const open = shownSessionId();
+      lastShown = open;
       const chat = open === void 0 ? void 0 : snapshot.byId?.[open] ?? snapshot.roomsById?.[open];
       const safe2 = safeAppearance();
       const shownBackground = effectiveBackground(prefs.appearance, chat?.background, safe2);
@@ -124817,7 +124956,12 @@ ${rules.join("\n")}` : rules.join("\n");
     render();
     const offRoster = roster.subscribe(render);
     const offRegistry = registry2.subscribe(render);
-    const offShown = ctx.sessions.list.subscribe(render);
+    const offShown = ctx.sessions.list.subscribe(() => {
+      const nextShown = shownSessionId();
+      if (nextShown === lastShown) return;
+      lastShown = nextShown;
+      render();
+    });
     const offSafe = onSafeAppearance((on2) => {
       render();
       if (on2) actions.notice?.(t("Safe appearance: the background and your stylesheet are off in this window. Turn them back on in Settings → Appearance."));
@@ -124928,7 +125072,7 @@ ${rules.join("\n")}` : rules.join("\n");
     return ids;
   };
   const latestAgentSession = (agentId, list) => agentSessions(agentId).sort((a, b2) => (list.byId[b2]?.updatedAt ?? 0) - (list.byId[a]?.updatedAt ?? 0))[0];
-  const mainView = () => Object.values(ctx.sessions.list.getSnapshot().byId ?? {}).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id;
+  const mainView = () => mainViewSessionOf(ctx.sessions.list.getSnapshot())?.id;
   const ownerOfSession2 = (sessionId) => ownerOfSession(roster.getSnapshot(), sessionId);
   const openingWait = bindOpeningWait(ui, {
     onSlow: () => {
@@ -125757,7 +125901,7 @@ ${rules.join("\n")}` : rules.join("\n");
     let previous;
     const sync2 = () => {
       const list = ctx.sessions.list.getSnapshot();
-      const main = Object.values(list.byId ?? {}).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id;
+      const main = mainViewSessionOf(list)?.id;
       const plain = isAgentSessionId(main);
       setPlain(plain);
       if (plain) dropPanels();
