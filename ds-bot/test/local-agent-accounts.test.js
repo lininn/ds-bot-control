@@ -284,7 +284,9 @@ test('login challenge wire shape: flat fields, frozen terminal spelling (contrac
   await rt.localAgentsEndpoint('local-agent-login-begin', { route: base })
   const waiting = await until(async () => {
     const status = await rt.localAgentsEndpoint('local-agent-login-status', { route: base }).catch(() => null)
-    return status?.state === 'waiting' ? status : null
+    // The fake prints the expiry line after the URL/code; wait for the full flat payload
+    // instead of asserting on whichever fields the first `waiting` snapshot happened to see.
+    return status?.state === 'waiting' && typeof status.expiresAt === 'number' ? status : null
   }, 6000, 'device challenge')
   // Flat, not nested: the UI reads these directly off the status payload.
   assert.equal('challenge' in waiting, false, 'the wire shape is flat, not nested under `challenge`')

@@ -16,26 +16,88 @@ import { REPLY_FAMILY } from '../../src/shared/reply-fonts.js'
 // DSH's own style sheets, from the DSH this checkout tests against: the Web front end
 // (the Markdown rules) and the theme package's token sheets, which it ships as strings.
 const packageDir = name => dirname(fileURLToPath(import.meta.resolve(`@deepseek-ai/${name}/package.json`)))
+// DSH 0.4 moved the Markdown rules out of dsh-web-frontend into the primitives client
+// bundle, where each CSS module is a `"src/...css":{text:context=>`...`}` entry.
+const styleSheetsFromScript = (source) => {
+  const out = []
+  const marker = 'text:context=>`'
+  let from = 0
+  for (;;) {
+    const start = source.indexOf(marker, from)
+    if (start < 0) break
+    let i = start + marker.length
+    let text = ''
+    while (i < source.length) {
+      const ch = source[i]
+      if (ch === '\\') {
+        text += ch + source[i + 1]
+        i += 2
+        continue
+      }
+      if (ch === '`') break
+      text += ch
+      i += 1
+    }
+    if (source[i] !== '`') break
+    if (!text.includes('${')) {
+      const css = runInNewContext(`\`${text}\``)
+      if (typeof css === 'string') out.push(css)
+    }
+    from = i + 1
+  }
+  return out.join('\n')
+}
 const assets = join(packageDir('dsh-web-frontend'), 'dist', 'assets')
-const frontendCss = readdirSync(assets).filter(file => file.endsWith('.css')).map(file => readFileSync(join(assets, file), 'utf8')).join('\n')
+const primitivesSource = readFileSync(join(packageDir('dsh-client-ui-primitives'), 'lib', 'client.js'), 'utf8')
+const frontendCss = [
+  readdirSync(assets).filter(file => file.endsWith('.css')).map(file => readFileSync(join(assets, file), 'utf8')).join('\n'),
+  styleSheetsFromScript(primitivesSource),
+].join('\n')
 const themeSource = readFileSync(join(packageDir('dsh-client-ui-theme'), 'lib', 'client.js'), 'utf8')
-// The bundle keeps each sheet in a `var <name>_css_default` string; builds differ in quotes
-// and spacing. The literal is evaluated alone, as a string, after checking it interpolates nothing.
-const tokenSheet = (name) => {
-  const literal = themeSource.match(new RegExp(`var ${name}\\s*=\\s*(\`(?:[^\`\\\\]|\\\\.)*\`|"(?:[^"\\\\]|\\\\.)*")`))?.[1]
+// DSH 0.4 ships each theme sheet as `"src/styles/<file>.css":{text:context=>`...`}` in the
+// bundle; older builds kept `var <name>_css_default = ...`. Both are evaluated alone, as a
+// string, after checking it interpolates nothing.
+const tokenSheet = (name, styleFile) => {
+  const entry = `"src/styles/${styleFile}.css":{text:context=>`
+  const start = themeSource.indexOf(entry)
+  let literal
+  if (start >= 0) {
+    let i = start + entry.length
+    assert.equal(themeSource[i], '`', `DSH theme sheet ${name}`)
+    i += 1
+    let text = ''
+    while (i < themeSource.length) {
+      const ch = themeSource[i]
+      if (ch === '\\') {
+        text += ch + themeSource[i + 1]
+        i += 2
+        continue
+      }
+      if (ch === '`') break
+      text += ch
+      i += 1
+    }
+    assert.equal(themeSource[i], '`', `DSH theme sheet ${name}`)
+    literal = `\`${text}\``
+  } else {
+    literal = themeSource.match(new RegExp(`var ${name}\\s*=\\s*(\`(?:[^\`\\\\]|\\\\.)*\`|"(?:[^"\\\\]|\\\\.)*")`))?.[1]
+  }
   assert.ok(literal, `DSH theme sheet ${name}`)
   assert.ok(!literal.includes('${'), `DSH theme sheet ${name} is a plain string`)
   const css = runInNewContext(literal)
   assert.equal(typeof css, 'string')
   return css
 }
-const tokensCss = [tokenSheet('base_css_default'), tokenSheet('gradient_shadow_text_css_default')].join('\n')
+const tokensCss = [
+  tokenSheet('base_css_default', 'base'),
+  tokenSheet('gradient_shadow_text_css_default', 'gradient-shadow-text'),
+].join('\n')
 assert.match(tokensCss, /--dsw-font-markdown-base:/)
 // The hashed class names of this DSH build, found by the rules that define them: the
 // Markdown renderer draws its text with the base token (another `_markdown_` class only
 // colors a file icon).
-const markdown = frontendCss.match(/\.(_markdown_\w+?_\d+)\{[^}]*font:var\(--dsw-font-markdown-base\)/)?.[1]
-const tableScroll = frontendCss.match(/\.(_tableScroll_[\w]+?_\d+) td\{/)?.[1]
+const markdown = frontendCss.match(/\.((?:_markdown_\w+?_\d+|[A-Za-z0-9]+_markdown))\{[^}]*font:var\(--dsw-font-markdown-base\)/)?.[1]
+const tableScroll = frontendCss.match(/\.((?:_tableScroll_[\w]+?_\d+|[A-Za-z0-9]+_tableScroll)) td\{/)?.[1]
 
 const reply = `<div class="${markdown}">
   <p id="p">Hello 你好，世界 <strong id="strong">粗体 bold</strong> <em id="em">italic 斜体</em> <code id="code">inline()</code></p>

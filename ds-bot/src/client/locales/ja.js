@@ -73,6 +73,7 @@ export const JA = {
   'Searched tools': 'ツールを検索しました',
   'Searched tools: {query}': 'ツールを検索しました：{query}',
   "Couldn't search tools": 'ツールを検索できませんでした',
+  'Preparing tools': 'ツールを準備しています',
   'Starting': '開始中',
   'Ended': '終了',
   'View {name}’s group activity': '{name} のグループ活動を表示',

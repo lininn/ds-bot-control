@@ -73,6 +73,7 @@ export const DE = {
   'Searched tools': 'Tools durchsucht',
   'Searched tools: {query}': 'Tools durchsucht: {query}',
   "Couldn't search tools": 'Tools konnten nicht durchsucht werden',
+  'Preparing tools': 'Tools werden vorbereitet',
   'Starting': 'Wird gestartet',
   'Ended': 'Beendet',
   'View {name}’s group activity': 'Gruppenaktivität von {name} ansehen',

@@ -73,6 +73,7 @@ export const FR = {
   'Searched tools': 'Outils recherchés',
   'Searched tools: {query}': 'Outils recherchés : {query}',
   "Couldn't search tools": 'Impossible de rechercher les outils',
+  'Preparing tools': 'Préparation des outils',
   'Starting': 'Démarrage',
   'Ended': 'Terminé',
   'View {name}’s group activity': 'Voir l’activité de groupe de {name}',

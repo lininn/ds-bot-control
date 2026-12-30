@@ -2,7 +2,7 @@
 
 All notable changes to DS Bot are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can contain breaking changes.
 
-## [0.8.0] - 2026-12-31
+## [0.8.1] - 2026-12-31
 
 ### Added
 
@@ -19,6 +19,7 @@ All notable changes to DS Bot are listed here. The format follows [Keep a Change
 - **Reply latency**: provider-gate dead-lease recovery (10-minute idle lease) with re-entry guards, fixing hung streams when concurrency drops to 1; delivery flush guard and immediate steer unblock.
 - **Local proxy**: system proxy lookups use a stable cache key, negative-cache failures, and cool down bad candidates instead of blocking sends for seconds.
 - **Send and upload resilience**: desktop and web sends no longer wait on cold archive scans (`#4195`/`#4197`); MaaS 400001 responses retry cleanly.
+- **Translations**: added the missing `Preparing tools` status text to all non-English locales.
 
 ## [0.7.3] - 2026-12-23
 

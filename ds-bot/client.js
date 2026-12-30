@@ -121,6 +121,7 @@ var init_zh = __esm({
       "Searched tools": "已检索工具",
       "Searched tools: {query}": "已检索工具：{query}",
       "Couldn't search tools": "无法检索工具",
+      "Preparing tools": "正在准备工具",
       "Starting": "正在启动",
       "Ended": "已结束",
       "View {name}’s group activity": "查看 {name} 的群活动",
@@ -4295,6 +4296,7 @@ var init_ja = __esm({
       "Searched tools": "ツールを検索しました",
       "Searched tools: {query}": "ツールを検索しました：{query}",
       "Couldn't search tools": "ツールを検索できませんでした",
+      "Preparing tools": "ツールを準備しています",
       "Starting": "開始中",
       "Ended": "終了",
       "View {name}’s group activity": "{name} のグループ活動を表示",
@@ -8905,6 +8907,7 @@ var init_ko = __esm({
       "Searched tools": "도구를 검색했습니다",
       "Searched tools: {query}": "도구 검색: {query}",
       "Couldn't search tools": "도구를 검색하지 못했습니다",
+      "Preparing tools": "도구를 준비하는 중",
       "Starting": "시작 중",
       "Ended": "종료됨",
       "View {name}’s group activity": "{name}의 그룹 활동 보기",
@@ -13560,6 +13563,7 @@ var init_es = __esm({
       "Searched tools": "Herramientas buscadas",
       "Searched tools: {query}": "Herramientas buscadas: {query}",
       "Couldn't search tools": "No se pudieron buscar herramientas",
+      "Preparing tools": "Preparando herramientas",
       "Starting": "Iniciando",
       "Ended": "Terminado",
       "View {name}’s group activity": "Ver la actividad de grupo de {name}",
@@ -18215,6 +18219,7 @@ var init_fr = __esm({
       "Searched tools": "Outils recherchés",
       "Searched tools: {query}": "Outils recherchés : {query}",
       "Couldn't search tools": "Impossible de rechercher les outils",
+      "Preparing tools": "Préparation des outils",
       "Starting": "Démarrage",
       "Ended": "Terminé",
       "View {name}’s group activity": "Voir l’activité de groupe de {name}",
@@ -22825,6 +22830,7 @@ var init_de = __esm({
       "Searched tools": "Tools durchsucht",
       "Searched tools: {query}": "Tools durchsucht: {query}",
       "Couldn't search tools": "Tools konnten nicht durchsucht werden",
+      "Preparing tools": "Tools werden vorbereitet",
       "Starting": "Wird gestartet",
       "Ended": "Beendet",
       "View {name}’s group activity": "Gruppenaktivität von {name} ansehen",
@@ -106819,7 +106825,7 @@ function SettingsDialog({ page, id, roster, actions: hostActions, useUpdate, lea
 // src/shared/release-notes-generated.js
 var RELEASE_NOTES = [
   {
-    "version": "0.8.0",
+    "version": "0.8.1",
     "date": "2026-12-31",
     "notes": {
       "zh": {

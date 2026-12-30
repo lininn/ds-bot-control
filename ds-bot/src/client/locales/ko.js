@@ -73,6 +73,7 @@ export const KO = {
   'Searched tools': '도구를 검색했습니다',
   'Searched tools: {query}': '도구 검색: {query}',
   "Couldn't search tools": '도구를 검색하지 못했습니다',
+  'Preparing tools': '도구를 준비하는 중',
   'Starting': '시작 중',
   'Ended': '종료됨',
   'View {name}’s group activity': '{name}의 그룹 활동 보기',

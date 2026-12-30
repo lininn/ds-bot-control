@@ -73,6 +73,7 @@ export const ZH = {
   'Searched tools': '已检索工具',
   'Searched tools: {query}': '已检索工具：{query}',
   "Couldn't search tools": '无法检索工具',
+  'Preparing tools': '正在准备工具',
   'Starting': '正在启动',
   'Ended': '已结束',
   'View {name}’s group activity': '查看 {name} 的群活动',
