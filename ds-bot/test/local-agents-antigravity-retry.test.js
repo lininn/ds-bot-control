@@ -136,6 +136,7 @@ const options = (sessionId, messages, extra = {}) => ({ provider: 'local-antigra
 const MIN = 60_000
 // The production deadlines the adapter falls back to when no test injects them.
 const IDLE_CLOSE_MS = 10 * MIN
+const IDLE_SESSION_CLOSE_MS = 45 * MIN
 const GRACE_MS = 2 * MIN
 
 // Start a turn whose CLI goes silent ('hang' never answers the prompt until
@@ -188,12 +189,14 @@ for (const recovers of [true, false]) {
       const outcome = await pending
       assert.equal(outcome.text, 'recovered')
       assert.equal(outcome.finish?.kind, 'stop')
-      // The session is idle again: it closes at the plain idle deadline,
-      // not at idle deadline + grace.
-      clock.advance(IDLE_CLOSE_MS - 1)
+      // The session is idle again: it stays warm past the running-turn deadline
+      // and closes at the 45m idle-session keepalive deadline (#4182).
+      clock.advance(IDLE_CLOSE_MS + GRACE_MS)
+      assert.equal(live.dead, false, 'a finished idle session must stay warm past the 10m running-turn stall deadline')
+      clock.advance(IDLE_SESSION_CLOSE_MS - IDLE_CLOSE_MS - GRACE_MS - 1)
       assert.equal(live.dead, false, 'an idle session must not close early')
       clock.advance(1)
-      assert.equal(live.dead, true, 'a finished session still closes at the usual idle deadline')
+      assert.equal(live.dead, true, 'a finished session closes at the 45m idle-session deadline')
     } else {
       // The retry never speaks: the remaining grace runs out and the turn fails.
       clock.advance(GRACE_MS - 20_000 - 1)
