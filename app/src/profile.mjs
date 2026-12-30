@@ -20,6 +20,7 @@ export const RETIRED_BUNDLES = [LEGACY_ENGINE, '@deepseek-ai/dsh-web-app', 'ds-b
 // ships the package, so existing DSH 0.2.2 profiles keep user-selected bundles intact.
 export const RETIRED_WHEN_UNINSTALLED_BUNDLES = [
   '@deepseek-ai/dsh-cua-bundle',
+  '@deepseek-ai/dsh-experimental-ralph-bundle',
   '@deepseek-ai/dsh-personalized-recommendations',
   '@deepseek-ai/dsh-deepseek-chat-import',
   '@deepseek-ai/dsh-client-ui-rewind',

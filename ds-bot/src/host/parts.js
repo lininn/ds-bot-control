@@ -46,7 +46,7 @@ import {
 import { compressedRelayPreview, parseReplies, presentedFileName, presentedFiles, relayRange, stackReplies } from '../shared/group-replies.js'
 import { CHECKPOINT_PROMPT, DEFAULT_CHECK_RATIO, STEWARD_SYSTEM, checkpointCount, checkpointTail, checkpointTailNote, checkpointText, extractOpenThreads, parseDecision, selectRetainedRange, stewardRequest } from './steward.js'
 import { RESUME_DELAY_MS } from './resume.js'
-import { onAgentRequestFailure, serviceOf } from './services.js'
+import { onAgentRequestFailure, readSessionEventsPage, serviceOf } from './services.js'
 import { clip, createClock, escapeRegExp, estimateTokens, reminderPrompts, splitRef, stripReasoning, textOf } from './text.js'
 import { stripToolCallTags } from '../shared/assistant-text.js'
 import { pageThinkingMs } from './thinking.js'
@@ -862,6 +862,23 @@ export function install(rt) {
       engine.summarize = function summarizeForBots(input, agent, signal) {
         if (isBotTarget(agent)) return writeCheckpoint(input, agent, signal)
         return original.summarize.call(this, input, agent, signal)
+      }
+    }
+    // DSH 0.4.0's BasicCompactionEngine appends up to 32k tokens of `<recent-messages>`
+    // after `</compacted-summary>` whenever `options.quoteTokens > 0`. Bot checkpoints
+    // already embed DS Bot's own recent exchanges & tool activity (idle compaction) or
+    // preserve a real verbatim tail past `range.end` (in-turn compaction), so suppress
+    // the duplicate DSH quote for Bot sessions while leaving Classic sessions untouched.
+    if (typeof engine.compactRange === 'function') {
+      original.compactRange = engine.compactRange
+      engine.compactRange = function compactRangeForBots(start, end, target, options, signal) {
+        if (isBotTarget(target)) {
+          const merged = options !== null && typeof options === 'object'
+            ? { ...options, quoteTokens: 0 }
+            : { quoteTokens: 0 }
+          return original.compactRange.call(this, start, end, target, merged, signal)
+        }
+        return original.compactRange.call(this, start, end, target, options, signal)
       }
     }
     adoptedEngines.add(engine)
@@ -2545,7 +2562,46 @@ export function install(rt) {
           result = await engine.compactIfNeeded(agent, 'context-overflow', signal)
         }
       } else {
-        result = await engine.compactNow(agent, AbortSignal.timeout(NOTE_TIMEOUT_MS))
+        const idleSignal = AbortSignal.timeout(NOTE_TIMEOUT_MS)
+        // DSH 0.4.0's BasicCompactionEngine.compactNow() hardcodes retainTokens=0, compacting
+        // even the latest Bot reply off the live surface. When a substantive prefix exists
+        // before the final reply, compact that prefix inside agent.runMaintenance so the
+        // latest reply stays verbatim on surface (preserving DS Bot's checkpoint tail semantics).
+        const idleRange = typeof engine.compactRange === 'function' && typeof agent.runMaintenance === 'function'
+          ? selectRetainedRange(agent.session, measureOf(agent.session), 1)
+          : null
+        if (idleRange !== null) {
+          try {
+            result = await agent.runMaintenance(async (agentSignal) => {
+              const opSignal = AbortSignal.any([agentSignal, idleSignal])
+              opSignal.throwIfAborted()
+              compactingRanges.set(sessionId, idleRange)
+              try {
+                const budgets = typeof engine.routedBudgets === 'function' ? engine.routedBudgets(agent.session) : {}
+                return await engine.compactRange(idleRange.start, idleRange.end, agent, {
+                  owner: null,
+                  stability: 'selected-span',
+                  ...budgets,
+                  quoteTokens: 0,
+                  flush: async () => {
+                    await ctx.get?.('sessions')?.flush?.(agent.session)
+                  },
+                }, opSignal)
+              } finally {
+                compactingRanges.delete(sessionId)
+              }
+            })
+          } catch (idleErr) {
+            if (idleErr?.code === 'busy' || idleErr?.code === 'cancelled'
+              || idleErr?.name === 'AbortError'
+              || /already has active work/i.test(String(idleErr?.message ?? ''))) {
+              return undefined
+            }
+            throw idleErr
+          }
+        } else {
+          result = await engine.compactNow(agent, idleSignal)
+        }
       }
       if (result === null) return false
     } catch (error) {
@@ -3189,11 +3245,14 @@ export function install(rt) {
     for (const message of [...messages].reverse()) {
       const key = transferKeyOf(message)
       const exchangeId = message.source?.exchangeId
-      const pending = [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
+      const pending = [...(agent.inbox?.nextStep ?? []), ...(agent.inbox?.nextTurn ?? [])]
       if (pending.some(queued => (key !== undefined && transferKeyOf(queued) === key)
         || (message.source?.transferId === undefined && queued.source?.transferId === undefined
           && exchangeId !== undefined && queued.source?.exchangeId === exchangeId))) continue
-      agent.inbox.prepend(inboxTargetOf(message), message)
+      const target = inboxTargetOf(message)
+      if (typeof agent.inbox?.prepend === 'function') agent.inbox.prepend(target, message)
+      else if (typeof agent.inbox?.splice === 'function') agent.inbox.splice(target, 0, 0, [message])
+      else if (typeof agent.send === 'function') agent.send(message, target, false)
     }
   }
 
@@ -6310,12 +6369,28 @@ export function install(rt) {
   // Session's activity (plain archive) or stops it (stopActivity) inside the archive,
   // so an unarchive started here queues behind that archive and undoes it. The team's
   // own archives drop the Session from its owner first.
-  const keepCurrent = ({ sessionId }) => {
-    if (readOnly() || !(rt.isBotSession(sessionId) || rt.roomOwners.has(sessionId))) return
-    void ctx.workspaceRegistry.unarchiveSession(sessionId)
-      .catch(error => rt.warn('ds-bot: current Session %s is archived in DSH and could not be taken out: %s', sessionId, error))
+  // DSH 0.4.0 changed `workspace/session-stop` from `{ sessionId }` to `{ sessionIds }`
+  // and also dispatches it before permanent `deleteSession()` (without archiving).
+  // Only unarchive Sessions that are actually archived (or being archived via activity).
+  const isArchivedInRegistry = (id) => {
+    const archived = ctx.workspaceRegistry?.archivedSessionIds
+    if (typeof archived?.has === 'function') return archived.has(id)
+    if (Array.isArray(archived)) return archived.includes(id)
+    return false
   }
-  ctx.on('workspace/session-stop', keepCurrent)
+  const keepCurrent = (request = {}, { requireArchived = false } = {}) => {
+    if (readOnly()) return
+    const ids = Array.isArray(request?.sessionIds)
+      ? request.sessionIds
+      : (typeof request?.sessionId === 'string' && request.sessionId !== '' ? [request.sessionId] : [])
+    for (const sessionId of ids) {
+      if (!(rt.isBotSession(sessionId) || rt.roomOwners.has(sessionId))) continue
+      if (requireArchived && !isArchivedInRegistry(sessionId)) continue
+      void ctx.workspaceRegistry.unarchiveSession(sessionId)
+        .catch(error => rt.warn('ds-bot: current Session %s is archived in DSH and could not be taken out: %s', sessionId, error))
+    }
+  }
+  ctx.on('workspace/session-stop', request => keepCurrent(request, { requireArchived: true }))
   ctx.on('workspace/session-activity', (request, next) => {
     if (rt.isCheckingIdleActivity?.(request?.sessionId) !== true) keepCurrent(request)
     return next()
@@ -6674,7 +6749,7 @@ export function install(rt) {
 
   async function turnBefore(sessionId, beforeSeq, signal) {
     while (Number.isInteger(beforeSeq)) {
-      const page = await ctx.sessionController.page({
+      const page = await readSessionEventsPage(ctx.sessionController, {
         address: { kind: 'session', sessionId },
         beforeSeq,
         maxMessages: EARLIER_PAGE,
@@ -6705,7 +6780,7 @@ export function install(rt) {
     if (boundThroughSeq !== undefined && boundThroughSeq < 0) {
       return { items: [], cursor: index > 0 ? { part: index - 1 } : null }
     }
-    const page = await ctx.sessionController.page({
+    const page = await readSessionEventsPage(ctx.sessionController, {
       address: { kind: 'session', sessionId: part.sessionId },
       ...(throughSeq !== undefined ? { throughSeq } : {}),
       ...(Number.isInteger(cursor?.beforeSeq) ? { beforeSeq: cursor.beforeSeq } : {}),
@@ -7730,7 +7805,7 @@ export function install(rt) {
         hasMoreRemaining = false
         latestTurn = await projectionLatestTurn(sessionId)
         for (let pages = 0; pages < 10; pages += 1) {
-          const page = await ctx.sessionController.page({
+          const page = await readSessionEventsPage(ctx.sessionController, {
             address: { kind: 'session', sessionId },
             ...(beforeSeq !== undefined ? { beforeSeq } : {}),
             maxMessages: EARLIER_PAGE,

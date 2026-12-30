@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { createRuntime } from '../index.js'
@@ -358,7 +358,7 @@ test('queued turns exclude consecutive dropped packs while the first disposal is
   root.on('session/event', (session, event) => {
     for (const listener of ctx.listeners.get('session/event') ?? []) if (listener.length >= 2) void listener(session, event)
   })
-  agent = await root.agentLoop.create(SessionId('chief'), { provider: 'packs-test', model: 'test' })
+  agent = await createTestAgent(root, SessionId('chief'), { provider: 'packs-test', model: 'test' })
   rt.resolveAgent = async () => agent
   await created(env)({ agent })
   for (const name of ['slow', 'guide']) {
@@ -378,7 +378,7 @@ test('queued turns exclude consecutive dropped packs while the first disposal is
   assert.deepEqual(seen[2], [], 'the third turn must not advertise either dropped pack')
   assert.equal(cleanupFinished, false)
   registerLate()
-  assert.deepEqual(root.tools.schemas(agent).map(tool => tool.name).filter(name => name.startsWith('mcp__')), ['mcp__anchor__ping'])
+  assert.deepEqual(root.tools.getAll(agent).map(tool => tool.name).filter(name => name.startsWith('mcp__')), ['mcp__anchor__ping'])
   rt.capabilityEnsureTimeoutMs = 5
   let timer
   try {

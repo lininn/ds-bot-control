@@ -75,6 +75,17 @@ export function install(rt) {
     releaseSession(sessionId, { reason: 'archived' })
   })
 
+  // DSH 0.4.0 permanent deletion (`workspaceRegistry.deleteSession`) removes stored
+  // history without dispatching `workspace/session-archived`; release runtime state for
+  // every deleted member when `workspace/session-deleted` announces them gone.
+  ctx.on?.('workspace/session-deleted', ({ sessionIds } = {}) => {
+    if (!Array.isArray(sessionIds)) return
+    for (const sessionId of sessionIds) {
+      if (typeof sessionId !== 'string' || sessionId === '') continue
+      releaseSession(sessionId, { reason: 'deleted', force: true })
+    }
+  })
+
   ctx.on?.('workspace/session-unarchiving', async ({ sessionId } = {}) => {
     if (disposed || typeof sessionId !== 'string' || sessionId === '') return
     while (pendingReleases.has(sessionId)) {

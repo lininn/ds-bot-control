@@ -33,9 +33,9 @@
   },
   "devDependencies": {
     "@dagrejs/dagre": "3.1.4",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-util-values": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-util-values": "0.4.0-rc.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "@xyflow/react": "12.12.1",
@@ -53,8 +53,9 @@
     "vite": "8.3.4"
   },
   "overrides": {
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-web": "0.2.2-rc.5"
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-web": "0.4.0-rc.1"
   }
 }

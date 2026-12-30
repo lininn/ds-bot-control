@@ -2,6 +2,7 @@
 // what it sends out waits for the user. DSH does not fence reads, so this closes the
 // tools DS Bot owns and checks the paths that the file tools and the shell are given;
 // a shell can still reach any file the account can (see docs/plans).
+import { createHash } from 'node:crypto'
 import { accessSync, constants as fsConstants, lstatSync, opendirSync, readFileSync, readlinkSync, statSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -14,6 +15,9 @@ import { derivePrivacyLists } from './storage-manifest.js'
 
 const PRIVACY_LISTS = derivePrivacyLists()
 const joinManifestPath = (base, rel) => join(base, ...rel.split('/'))
+// Matches `@deepseek-ai/dsh-office-kit` `ownerDirectory(owner)`: per-Session output directory under
+// `<DSH_HOME>/office-kit/outputs/session-<sha256(sessionId).slice(0,24)>/`.
+const officeKitOwnerDir = sessionId => `session-${createHash('sha256').update(String(sessionId)).digest('hex').slice(0, 24)}`
 
 // Older DSH releases lack @deepseek-ai/dsh-fs-patch; patchPathsOf also scans headers directly.
 const { parsePatch } = await import('@deepseek-ai/dsh-fs-patch').catch(() => ({}))
@@ -4432,6 +4436,7 @@ export function install(rt) {
     ...coordSessionsOf(bot.id),
   ])])]
   const dataRoots = () => [rt.dshHome, rt.home, process.env.DS_BOT_USER_DSH_HOME?.trim()].filter(Boolean)
+  const dshDataRoots = () => [rt.dshHome, process.env.DS_BOT_USER_DSH_HOME?.trim()].filter(Boolean)
 
   // A path as it is and as the file system resolves it, folded for comparing. realBeyond
   // also resolves a link above a file that does not exist yet. When the raw path or base
@@ -4701,6 +4706,7 @@ export function install(rt) {
     join(rt.home, 'side', `${bot.id}.json`),
     join(rt.home, 'btw', bot.id),
     bot.archivePath,
+    ...dshDataRoots().flatMap(root => sessionsOf(bot).map(id => join(root, 'office-kit', 'outputs', officeKitOwnerDir(id)))),
   ].filter(Boolean).map(dir => spellings(dir, memo))).then(list => list.flat())
 
   const sharedFiles = memo => Promise.all([...new Set([
@@ -4947,17 +4953,27 @@ export function install(rt) {
     })
   }
 
+  const matchesOwnOfficeOutput = (key, root, ownOfficeDirs) => {
+    if (!within(key, root) || ownOfficeDirs.length === 0) return false
+    const rel = normalizeSlashes(key.slice(root.length)).replace(/^\/+/, '')
+    const prefix = 'office-kit/outputs/'
+    if (!rel.startsWith(prefix)) return false
+    const rest = rel.slice(prefix.length)
+    return ownOfficeDirs.some(dir => rest === dir || rest.startsWith(`${dir}/`))
+  }
+
   // The private Bot that `path` belongs to, other than `self`; undefined when it is open.
   // `search` is for tools that walk a folder: a folder that holds a closed one is closed
   // too, and so are the data folders, where the walk cannot be told which files to skip.
-  async function ownerOfPath(path, { self, search = false, globDir = false, base, memo = new Map() } = {}) {
+  async function ownerOfPath(path, { self, callerSessionId, search = false, globDir = false, base, memo = new Map() } = {}) {
     const bots = protectedBots()
     if (bots.length === 0) return undefined
     const expanded = expandHome(path)
     const keys = await spellings(expanded, memo, base)
     for (const bot of bots) {
       if (bot.id === self) continue
-      const needles = sessionsOf(bot).map(fold)
+      const rawIds = sessionsOf(bot)
+      const needles = [...rawIds.map(fold), ...rawIds.map(id => fold(officeKitOwnerDir(id)))]
       const regions = await regionsOf(bot, memo)
       for (const key of keys) {
         if (regions.some(region => within(key, region) || (search && within(region, key)))) return bot
@@ -4974,7 +4990,12 @@ export function install(rt) {
         if (keys.some(key => within(key, dir) || (search && within(dir, key)))) return other
       }
       const ownBot = rt.botOf(self)
-      const ownIds = ownBot === undefined ? [] : sessionsOf(ownBot).map(fold)
+      const ownRawIds = [...new Set([
+        ...(ownBot === undefined ? [] : sessionsOf(ownBot)),
+        ...(typeof callerSessionId === 'string' && callerSessionId !== '' ? [callerSessionId] : []),
+      ])]
+      const ownIds = ownRawIds.map(fold)
+      const ownOfficeDirs = ownRawIds.map(id => fold(officeKitOwnerDir(id)))
       // A walk of the archive stays closed while a private Bot's memory is on its way
       // there: until the path is known, the walk cannot be told which folder to skip.
       const moving = (search || globDir) && bots.some(bot => bot.archiving === true)
@@ -4986,7 +5007,7 @@ export function install(rt) {
         // can hold the same private text without naming the Session in its file name.
         for (const root of roots) {
           if (within(key, root)) {
-            if (!search && !globDir && matchesOwnIdUnderRoot(key, root, ownIds)) continue
+            if (!search && !globDir && (matchesOwnIdUnderRoot(key, root, ownIds) || matchesOwnOfficeOutput(key, root, ownOfficeDirs))) continue
             return other
           }
           if (search && within(root, key)) return other
@@ -5339,7 +5360,8 @@ export function install(rt) {
     for (const bot of bots) {
       if (bot.id === self) continue
       const spelled = (await regionsOf(bot, memo)).flatMap(asShell)
-      const sessionIds = sessionsOf(bot).map(fold)
+      const rawIds = sessionsOf(bot)
+      const sessionIds = [...rawIds.map(fold), ...rawIds.map(id => fold(officeKitOwnerDir(id)))]
       for (const flat of flats) {
         if (spelled.some(region => flat.includes(region)) || sessionIds.some(id => flat.includes(id))) return bot
       }
@@ -5587,6 +5609,23 @@ export function install(rt) {
         if (bot) throw closed(bot, 'memory')
         return
       }
+      case 'session_send_message': {
+        const targetSid = typeof args.session_id === 'string' ? args.session_id.trim() : ''
+        if (targetSid !== '') {
+          const targetBot = await ownerOfSession(targetSid, self)
+          if (targetBot) throw new Error(`Not sent: ${targetBot.name} is a private Bot, and other Bots cannot message it. Ask the user to pass it on.`)
+        }
+        if (isPrivate(self) || isPrivacyScopedWork(activeCoordWork)) {
+          const body = String(args.message ?? '')
+          const senderName = rt.botOf(self)?.name ?? 'This Bot'
+          const dest = targetSid !== '' ? `session ${targetSid}` : 'another session'
+          await approve(exec, {
+            en: `Let ${senderName} send this message to ${dest}?\n\n${body}`,
+            zh: `允许 ${senderName} 把下面的消息发给 ${dest} 吗？\n\n${body}`,
+          })
+        }
+        return
+      }
       default:
     }
   }
@@ -5621,6 +5660,7 @@ export function install(rt) {
   // closed place, the call fails before it runs.
   async function guardFiles(exec, self, termCtx, execCache) {
     const args = exec.arguments ?? {}
+    const callerSessionId = exec.agent?.session?.id ?? exec.agent?.id
     const folder = () => rt.sessionFolder(exec.agent?.session ?? exec.agent)
     const refuse = (bot) => { throw closed(bot, 'files') }
     const name = exec.name
@@ -5629,7 +5669,7 @@ export function install(rt) {
     if (name === 'present') {
       const base = folder()
       for (const path of presentPathsOf(args)) {
-        const bot = await ownerOfPath(path, { self, base, memo })
+        const bot = await ownerOfPath(path, { self, callerSessionId, base, memo })
         if (bot) refuse(bot)
       }
       return
@@ -5637,7 +5677,7 @@ export function install(rt) {
     if (name in FILE_TOOLS) {
       const path = args[FILE_TOOLS[name]]
       if (typeof path !== 'string' || path === '') return
-      const bot = await ownerOfPath(path, { self, base: folder(), memo })
+      const bot = await ownerOfPath(path, { self, callerSessionId, base: folder(), memo })
       if (bot) refuse(bot)
       // A private Bot's file changes stay in its own folder unless the user allows them.
       if (isPrivate(self) && WRITE_TOOLS.includes(name)) {
@@ -5667,7 +5707,7 @@ export function install(rt) {
       if (paths.length === 0) return
       const base = folder()
       for (const path of paths) {
-        const bot = await ownerOfPath(path, { self, base, memo })
+        const bot = await ownerOfPath(path, { self, callerSessionId, base, memo })
         if (bot) refuse(bot)
       }
       if (isPrivate(self)) {
@@ -5792,7 +5832,7 @@ export function install(rt) {
       if (isCodeExecTool(name)) {
         for (const candidate of cache.getCodeCandidates(text, true)) {
           for (const resolved of resolvePathVariants(candidate, effectiveBase)) {
-            const targetBot = await ownerOfPath(resolved, { self, base: effectiveBase, memo })
+            const targetBot = await ownerOfPath(resolved, { self, callerSessionId, base: effectiveBase, memo })
             if (targetBot) refuse(targetBot)
           }
         }
@@ -5802,16 +5842,26 @@ export function install(rt) {
         }
         if (isPrivate(self)) {
           const own = await spellings(rt.botOf(self).workDir, memo)
-          const policyMode = args.sandbox_permissions ?? ctx.get?.('sandboxPolicy')?.resolve?.({ session: exec.agent?.session })?.mode
+          const resolvedPolicy = ctx.get?.('sandboxPolicy')?.resolve?.({ session: exec.agent?.session })
+          const policyMode = args.sandbox_permissions ?? resolvedPolicy?.mode
+          const extraRoots = Array.isArray(resolvedPolicy?.additionalWritableRoots) ? resolvedPolicy.additionalWritableRoots : []
+          let extraOutside = false
+          for (const extraRoot of extraRoots) {
+            if (typeof extraRoot !== 'string' || !isAbsolute(extraRoot)
+              || !(await spellings(extraRoot, memo)).every(key => own.some(root => within(key, root)))) {
+              extraOutside = true
+              break
+            }
+          }
           const baseOutside = typeof base !== 'string' || !isAbsolute(base)
             || !(await spellings(base, memo)).every(key => own.some(root => within(key, root)))
-          if (baseOutside || policyMode === 'danger-full-access') {
+          if (baseOutside || extraOutside || policyMode === 'danger-full-access') {
             const botName = rt.botOf(self).name
             const summary = typeof args.description === 'string' && args.description.trim() !== '' ? args.description.trim() : name
             await approve(exec, {
               en: `Let ${botName} run code (${summary}) outside its own folder fence?`,
               zh: `允许 ${botName} 在自己的文件夹围栏之外运行代码（${summary}）吗？`,
-            }, { cwd: base, ...(policyMode === undefined ? {} : { sandboxMode: policyMode }) }, { allowFullAccess: true })
+            }, { cwd: base, ...(policyMode === undefined ? {} : { sandboxMode: policyMode }), ...(extraOutside ? { additionalWritableRoots: extraRoots } : {}) }, { allowFullAccess: true })
           }
         }
         return
@@ -5826,8 +5876,34 @@ export function install(rt) {
           if (targetBot) refuse(targetBot)
         } else {
           for (const resolved of resolvePathVariants(cand.raw, cand.baseDir)) {
-            const targetBot = await ownerOfPath(resolved, { self, search: cand.search, base: cand.baseDir, memo })
+            const targetBot = await ownerOfPath(resolved, { self, callerSessionId, search: cand.search, base: cand.baseDir, memo })
             if (targetBot) refuse(targetBot)
+          }
+        }
+      }
+      // DSH 0.4.0 `session-environment` (in DSH plugin mode) or deployment config can
+      // grant `additionalWritableRoots` outside a Private Bot's own folder. Gate shell
+      // execution when the resolved sandbox exposes writable roots outside `workDir`.
+      if (isPrivate(self)) {
+        const resolvedPolicy = ctx.get?.('sandboxPolicy')?.resolve?.({ session: exec.agent?.session })
+        const extraRoots = Array.isArray(resolvedPolicy?.additionalWritableRoots) ? resolvedPolicy.additionalWritableRoots : []
+        const effectiveMode = args.sandbox_permissions ?? resolvedPolicy?.mode
+        if (extraRoots.length > 0 && effectiveMode === 'workspace-write') {
+          const own = await spellings(rt.botOf(self).workDir, memo)
+          const outsideRoots = []
+          for (const extraRoot of extraRoots) {
+            if (typeof extraRoot !== 'string' || !isAbsolute(extraRoot)
+              || !(await spellings(extraRoot, memo)).every(key => own.some(root => within(key, root)))) {
+              outsideRoots.push(extraRoot)
+            }
+          }
+          if (outsideRoots.length > 0) {
+            const botName = rt.botOf(self).name
+            const summary = typeof args.description === 'string' && args.description.trim() !== '' ? args.description.trim() : name
+            await approve(exec, {
+              en: `Let ${botName} run ${summary} while its sandbox also allows writing outside its own folder (${outsideRoots.join(', ')})?`,
+              zh: `允许 ${botName} 在沙箱同时开放自身目录外写权限（${outsideRoots.join('、')}）的情况下运行 ${summary} 吗？`,
+            }, { cwd: base, sandboxMode: effectiveMode, additionalWritableRoots: outsideRoots }, { allowFullAccess: true })
           }
         }
       }

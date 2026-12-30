@@ -8,10 +8,10 @@ import { DISPATCH_ACTIVATION_CANCEL_TIMEOUT_MS, DISPATCH_ACTIVATION_TIMEOUT_MS, 
 import { isTransientTurnFailure, TERMINAL_WORK_STATUSES } from './coordination-db.js'
 import { isContextOnlySource } from './context-messages.js'
 import { headOf, textOf } from './text.js'
-import { serviceOf } from './services.js'
+import { hasSessionEventsReader, markSessionInboxDirty, readSessionEventsPage, serviceOf } from './services.js'
 import { isMissingSessionError } from './threads.js'
 import { providerRetryAfterMsOf } from './overload.js'
-import { answerSender, BLOCKING_CODES } from './turns.js'
+import { answerSender, BLOCKING_CODES, turnFailure } from './turns.js'
 import { terminalWorkResultText } from './work-result.js'
 
 const isWakingPreStepMessage = (msg) => {
@@ -84,6 +84,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
   let targetTurn = wantedTurn
   let currentTurn
   let currentTurnStartSeq
+  let stepStarted = false
   let currentAssistantTexts = []
   let currentToolCalls = 0
   let openTools = new Map()
@@ -184,7 +185,13 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
         for (const msg of inserted) {
           if (matchesIdempotency(msg?.source, wantedKey)) {
             matchedMessageId = msg.id
-            if (!consumed) state = 'queued'
+            if (!consumed) {
+              state = 'queued'
+              if (boundTurnSummary?.restorableClaim === true) {
+                boundTurnSummary = undefined
+                targetTurn = wantedTurn
+              }
+            }
           }
         }
       }
@@ -196,6 +203,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     if (event.type === 'turn/start') {
       currentTurn = event.data?.turn
       currentTurnStartSeq = event.seq
+      stepStarted = false
       currentAssistantTexts = []
       currentToolCalls = 0
       openTools = new Map()
@@ -207,6 +215,7 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
       continue
     }
 
+    if (event.type === 'step/start') stepStarted = true
     if (event.type === 'user/message') {
       const src = event.data?.source
       if (wantedKey !== undefined && matchesIdempotency(src, wantedKey)) {
@@ -242,6 +251,9 @@ export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
     if (event.type === 'turn/end') {
       if (targetTurn !== undefined && currentTurn === targetTurn) {
         finalizeBoundTurn(event.data?.reason, event.seq)
+        if (state === 'claimed' && !stepStarted && !consumed && event.data?.reason?.kind === 'interrupted') {
+          boundTurnSummary.restorableClaim = true
+        }
       }
       currentTurn = undefined
     }
@@ -423,6 +435,63 @@ export function createPersistedSessionFileProbe(resolveRoots, { scan = scanPersi
 
 export function install(rt) {
   const { ctx } = rt
+  const claimedInputs = new WeakMap()
+
+  ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
+    const source = message?.source
+    if (!agent?.session || !Number.isInteger(turn)) return
+    const sid = agent.session.id
+    const isCoordWork = source?.coordWorkId !== undefined
+    const isBotOrRoom = typeof rt.isBotSession === 'function'
+      ? (rt.isBotSession(sid) || rt.roomOf?.(sid) !== undefined)
+      : (rt.roomOf?.(sid) !== undefined || rt.selfOf?.(sid) !== undefined)
+    const isUserInput = source?.kind === 'user' && source.rpcId !== undefined && isBotOrRoom
+    if (!isCoordWork && !isUserInput) return
+    const batch = claimedInputs.get(agent.session)
+    if (batch?.turn === turn) batch.messages.push(message)
+    else claimedInputs.set(agent.session, { agent, turn, messages: [message] })
+  })
+  ctx.on('session/event', (session, event) => {
+    if (event?.type === 'step/start') {
+      const batch = claimedInputs.get(session)
+      if (batch !== undefined && batch.turn === event.data?.turn) claimedInputs.delete(session)
+      return
+    }
+    if (event?.type !== 'turn/end') return
+    const batch = claimedInputs.get(session)
+    if (batch === undefined || batch.turn !== event.data?.turn) return
+    claimedInputs.delete(session)
+    const reason = event.data.reason
+    if (reason?.kind !== 'error') return
+    const failure = turnFailure(reason.error)
+    // DSH returns unopened claims before publishing turn/end (only when step/start
+    // never opened). Remove only non-transient returned inputs still pending, after
+    // Session publication releases its append guard.
+    queueMicrotask(() => {
+      if (disposed || rt.readOnly?.() !== undefined) return
+      for (const message of batch.messages) {
+        const isCoordWork = message.source?.coordWorkId !== undefined
+        const userInput = !isCoordWork && message.source?.kind === 'user'
+        const active = activeClaims.get(session.id)
+        if (!userInput && (!BLOCKING_CODES.has(failure.code) || !infoMatchesClaim(message.source, active)
+          || !sourceClaimsDeliveryKey(message.source, active.deliveryKey))) continue
+        if (userInput && isTransientTurnFailure(failure)) continue
+        try {
+          if (!batch.agent.inbox.remove(message.id)) continue
+          markSessionInboxDirty(session)
+        } catch (error) {
+          rt.warn?.('ds-bot: failed to discard returned claim in %s: %s', session.id, error?.message ?? error)
+          continue
+        }
+        if (userInput) continue
+        notifyTurnLifecycle({
+          type: 'turn/failed', sessionId: session.id, turn: batch.turn, reasonKind: 'error',
+          failure, toolCount: 0, hadUserMessage: false, verifiedConsumed: false,
+          verifiedDeliveryKey: active.deliveryKey, verifiedWorkId: active.workId, verifiedThroughSeq: active.throughSeq,
+        })
+      }
+    })
+  })
 
   /** @type {Set<(event: any) => void>} */
   const workSettledListeners = new Set()
@@ -784,15 +853,9 @@ export function install(rt) {
   const dshCapabilities = (agent) => {
     const ctrlCaps = ctx.sessionController?.capabilities
     const agentCaps = agent?.capabilities
-    const query = ctx.get?.('sessionQuery')
     return Object.freeze({
       zeroWakeNote: Boolean(ctrlCaps?.zeroWakeNote || agentCaps?.zeroWakeNote || typeof agent?.appendNote === 'function'),
-      idempotency: Boolean(
-        ctrlCaps?.idempotency
-        || agentCaps?.idempotency
-        || typeof ctx.sessionController?.deliveryStatus === 'function'
-        || typeof query?.queryDeliveryStatus === 'function',
-      ),
+      idempotency: Boolean(ctrlCaps?.idempotency || agentCaps?.idempotency),
       beforePrompt: Boolean(ctrlCaps?.beforePrompt),
       beforeSend: Boolean(ctrlCaps?.beforeSend || agentCaps?.beforeSend),
       yieldTurn: Boolean(ctrlCaps?.yieldTurn || agentCaps?.yieldTurn),
@@ -1160,14 +1223,14 @@ export function install(rt) {
         obs?.[Symbol.dispose]?.()
       }
     }
-    if (typeof ctx.sessionController?.page === 'function') {
+    if (hasSessionEventsReader(ctx.sessionController)) {
       const pages = []
       let beforeSeq
       let truncated = false
       const effectiveSignal = signal ?? new AbortController().signal
       try {
         for (let i = 0; i < 20; i += 1) {
-          const page = await ctx.sessionController.page({
+          const page = await readSessionEventsPage(ctx.sessionController, {
             address: { kind: 'session', sessionId },
             ...(beforeSeq !== undefined ? { beforeSeq } : {}),
             maxMessages: 200,
@@ -2429,7 +2492,7 @@ export function install(rt) {
       }
     }
     if (typeof sessionQuery?.observeSession === 'function') return true
-    if (typeof ctx.sessionController?.page === 'function') return true
+    if (hasSessionEventsReader(ctx.sessionController)) return true
     return false
   }
 
@@ -4764,7 +4827,7 @@ export function install(rt) {
         return { status: 'error', error }
       }
     }
-    if (typeof ctx.sessionController?.page === 'function' && typeof rt.eventsBackwards === 'function') {
+    if (hasSessionEventsReader(ctx.sessionController) && typeof rt.eventsBackwards === 'function') {
       try {
         const collected = []
         const read = {}
