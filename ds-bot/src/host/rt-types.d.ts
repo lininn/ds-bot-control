@@ -1078,6 +1078,8 @@ export interface HostRuntime {
   noteSendPrompted: any
   /** @owner src/host/parts.js */
   noteText: any
+  /** @owner src/host/parts.js */
+  noteTextAsync: any
   /** @owner src/host/handoffs.js */
   noteWorkCompleted: any
   /** @owner src/host/mobile.js */
