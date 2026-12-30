@@ -60,6 +60,23 @@ export function fakeApproval(outcome = 'allowed-once') {
   }
 }
 
+export function fakePiAiImageRequestTarget(ownedProviders) {
+  return (provider, model, image) => {
+    const owned = typeof ownedProviders === 'function' ? ownedProviders() : ownedProviders
+    const isOwned = owned instanceof Set
+      ? owned.has(provider)
+      : Array.isArray(owned)
+        ? owned.includes(provider)
+        : owned !== null && owned !== undefined && typeof owned[Symbol.iterator] === 'function'
+          ? [...owned].includes(provider)
+          : false
+    if (isOwned && model === '') {
+      throw Object.assign(new Error(`pi-ai provider "${provider}" has no configured model ""`), { code: 'UNKNOWN_MODEL' })
+    }
+    return image
+  }
+}
+
 // A stand-in for the plugin context that records what apply() registers, in order,
 // without starting any service.
 export function fakeContext({ services = {} } = {}) {

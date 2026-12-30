@@ -5,6 +5,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { readAvatar } from './avatar.js'
 import { carryPrefixReusableCompaction, createSystemPromptPinner } from './cache-prefix.js'
+import { isProviderGateRewritten } from './provider-gate.js'
 import {
   CATALOG_PACK_TOOLS,
   COLORS,
@@ -3580,7 +3581,7 @@ export function install(rt) {
   const resolvedSchemas = new WeakMap()
   ctx.on('llm/stream', function plainConnectorSchemas(options, next) {
     flushPendingToolMasks()
-    if (rt.isCacheAffinityRewritten?.(options) || !Array.isArray(options.tools)) return next()
+    if (isProviderGateRewritten(options) || rt.isCacheAffinityRewritten?.(options) || !Array.isArray(options.tools)) return next()
     // A connector can be switched off after the Agent captured its tools.
     const prefixes = rt.isBotSession(options.sessionId) ? connectorPrefixesFor(rt.selfOf(options.sessionId)) : []
     const enabled = prefixes.some(Boolean) ? options.tools.filter(tool => !matchesConnectorPrefix(tool?.name, prefixes)) : options.tools

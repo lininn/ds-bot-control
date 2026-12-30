@@ -6,6 +6,7 @@ import { ScriptRunManager } from './code-mode/manager.js'
 import { ScriptWorkerPool } from './code-mode/sandbox-host.js'
 import { renderDeltaBindings } from './code-mode/sdk-gen.js'
 import { hasScriptToolCalls, projectMessagesFromScriptRuns } from './code-mode/projection.js'
+import { isProviderGateRewritten } from './provider-gate.js'
 
 // Track native fallback disposers across plugin reloads without mutating DSH services.
 const FALLBACKS_KEY = Symbol.for('ds-bot:code-mode-fallbacks')
@@ -358,7 +359,8 @@ export function installBotCodeMode(rt, { ctx: scopeCtx = rt.ctx, plugin, config 
   scopeCtx.on?.('llm/stream', function projectOffModeCodeModeHistory(options, next) {
     const incoming = options?.messages
     if (
-      rt.isCacheAffinityRewritten?.(options)
+      isProviderGateRewritten(options)
+      || rt.isCacheAffinityRewritten?.(options)
       || options?.sessionId === undefined
       || options?.purpose !== undefined
       || rt.ownRequest?.(options)

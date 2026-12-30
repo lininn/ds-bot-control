@@ -364,12 +364,15 @@ async function dialCandidate(candidate, targetHost, targetPort, timeoutMs) {
   throw new Error(`Unsupported proxy candidate type: ${String(candidate.type)}`)
 }
 
-async function dialWithFallback(candidates, targetHost, targetPort, timeoutMs) {
+async function dialWithFallback(candidates, targetHost, targetPort, timeoutMs, { onCandidateFailure, onCandidateSuccess } = {}) {
   let lastError
   for (const candidate of candidates) {
     try {
-      return await dialCandidate(candidate, targetHost, targetPort, timeoutMs)
+      const result = await dialCandidate(candidate, targetHost, targetPort, timeoutMs)
+      onCandidateSuccess?.(candidate)
+      return result
     } catch (error) {
+      onCandidateFailure?.(candidate)
       lastError = error
     }
   }
@@ -548,6 +551,9 @@ export async function createProxyBridge({
   allowLoopbackTargets = false,
   log = console,
   badGatewayLogWindowMs = 60_000,
+  systemProxyLookupTimeoutMs = 10_000,
+  systemProxyErrorTtlMs = 15_000,
+  badProxyCooldownMs = 30_000,
   now = Date.now,
 } = {}) {
   const effectiveHeadersTimeoutMs = Number.isFinite(headersTimeoutMs) && headersTimeoutMs > 0
@@ -583,10 +589,64 @@ export async function createProxyBridge({
     && Number(candidate.port) === bridgePort
 
   const SYSTEM_PROXY_TTL_MS = 30_000
-  const SYSTEM_PROXY_LOOKUP_TIMEOUT_MS = 10_000
+  const effectiveLookupTimeoutMs = Number.isFinite(systemProxyLookupTimeoutMs) && systemProxyLookupTimeoutMs > 0
+    ? systemProxyLookupTimeoutMs
+    : 10_000
+  const effectiveErrorTtlMs = Number.isFinite(systemProxyErrorTtlMs) && systemProxyErrorTtlMs >= 0
+    ? systemProxyErrorTtlMs
+    : 15_000
+  const effectiveBadProxyCooldownMs = Number.isFinite(badProxyCooldownMs) && badProxyCooldownMs >= 0
+    ? badProxyCooldownMs
+    : 30_000
   const MAX_SYSTEM_PROXY_CACHE = 256
+  const MAX_BAD_PROXY_CACHE = 128
   const systemProxyCache = new Map()
   const systemProxyInFlight = new Map()
+  let systemProxyFailedUntil = 0
+  const badProxyUntil = new Map()
+  const proxyCandidateKey = (candidate) => (
+    candidate && candidate.type !== 'direct' && candidate.host
+      ? `${candidate.type}://${candidate.host}:${String(candidate.port)}`
+      : null
+  )
+  const noteCandidateFailure = (candidate) => {
+    if (effectiveBadProxyCooldownMs <= 0) return
+    const key = proxyCandidateKey(candidate)
+    if (!key) return
+    const currentTime = now()
+    if (!Number.isFinite(currentTime)) return
+    badProxyUntil.delete(key)
+    if (badProxyUntil.size >= MAX_BAD_PROXY_CACHE) {
+      const oldest = badProxyUntil.keys().next().value
+      if (oldest !== undefined) badProxyUntil.delete(oldest)
+    }
+    badProxyUntil.set(key, currentTime + effectiveBadProxyCooldownMs)
+  }
+  const noteCandidateSuccess = (candidate) => {
+    const key = proxyCandidateKey(candidate)
+    if (key) badProxyUntil.delete(key)
+  }
+  const orderCandidatesByHealth = (candidates) => {
+    if (!Array.isArray(candidates) || candidates.length <= 1 || badProxyUntil.size === 0) return candidates
+    const currentTime = now()
+    if (!Number.isFinite(currentTime)) return candidates
+    const healthy = []
+    const demoted = []
+    for (const candidate of candidates) {
+      const key = proxyCandidateKey(candidate)
+      const until = key ? badProxyUntil.get(key) : undefined
+      if (until !== undefined && currentTime < until) {
+        demoted.push(candidate)
+      } else {
+        if (until !== undefined) badProxyUntil.delete(key)
+        healthy.push(candidate)
+      }
+    }
+    if (demoted.length === 0 || healthy.length === 0) return candidates
+    const reordered = [...healthy, ...demoted]
+    reordered._systemProxyCacheKey = candidates._systemProxyCacheKey
+    return reordered
+  }
   const systemProxyCacheKeyOf = (targetUrl, protocol, targetHost, targetPort) => {
     try {
       const parsed = new URL(targetUrl)
@@ -598,10 +658,22 @@ export async function createProxyBridge({
   const invalidateSystemProxyCache = (cacheKey) => {
     if (cacheKey) systemProxyCache.delete(cacheKey)
   }
+  const storeSystemProxyCache = (cacheKey, value, ttlMs) => {
+    const currentTime = now()
+    if (!Number.isFinite(currentTime) || ttlMs <= 0) return
+    if (systemProxyCache.size >= MAX_SYSTEM_PROXY_CACHE) {
+      const oldest = systemProxyCache.keys().next().value
+      if (oldest !== undefined) systemProxyCache.delete(oldest)
+    }
+    systemProxyCache.set(cacheKey, { value, expiresAt: currentTime + ttlMs })
+  }
   const lookupSystemProxy = async (targetUrl, cacheKey) => {
-    const now = Date.now()
+    const currentTime = now()
     const cached = systemProxyCache.get(cacheKey)
-    if (cached !== undefined && now < cached.expiresAt) return cached.value
+    if (cached !== undefined && currentTime < cached.expiresAt) return cached.value
+    // When the OS/PAC resolver recently timed out or failed, short-circuit to DIRECT
+    // across all URLs for a brief cooldown instead of stalling every request for 10s.
+    if (effectiveErrorTtlMs > 0 && currentTime < systemProxyFailedUntil) return 'DIRECT'
     const pending = systemProxyInFlight.get(cacheKey)
     if (pending !== undefined) return pending
     const promise = (async () => {
@@ -611,20 +683,23 @@ export async function createProxyBridge({
         pacResult = await Promise.race([
           resolveSystemProxy(targetUrl),
           new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('System proxy lookup timed out')), SYSTEM_PROXY_LOOKUP_TIMEOUT_MS)
+            timer = setTimeout(() => reject(new Error('System proxy lookup timed out')), effectiveLookupTimeoutMs)
+            timer.unref?.()
           }),
         ])
       } catch (error) {
         log?.warn?.(`DS Bot: system proxy lookup failed: ${error instanceof Error ? error.message : String(error)}`)
+        if (effectiveErrorTtlMs > 0) {
+          const failedAt = now()
+          if (Number.isFinite(failedAt)) systemProxyFailedUntil = failedAt + effectiveErrorTtlMs
+          storeSystemProxyCache(cacheKey, 'DIRECT', effectiveErrorTtlMs)
+        }
         return pacResult
       } finally {
         clearTimeout(timer)
       }
-      if (systemProxyCache.size >= MAX_SYSTEM_PROXY_CACHE) {
-        const oldest = systemProxyCache.keys().next().value
-        if (oldest !== undefined) systemProxyCache.delete(oldest)
-      }
-      systemProxyCache.set(cacheKey, { value: pacResult, expiresAt: Date.now() + SYSTEM_PROXY_TTL_MS })
+      systemProxyFailedUntil = 0
+      storeSystemProxyCache(cacheKey, pacResult, SYSTEM_PROXY_TTL_MS)
       return pacResult
     })().finally(() => {
       systemProxyInFlight.delete(cacheKey)
@@ -663,7 +738,7 @@ export async function createProxyBridge({
     const candidates = parsePacProxyList(pacResult).filter(candidate => !isSelfProxy(candidate))
     const resolved = candidates.length > 0 ? candidates : [{ type: 'direct' }]
     resolved._systemProxyCacheKey = cacheKey
-    return resolved
+    return orderCandidatesByHealth(resolved)
   }
 
   const MAX_BAD_GATEWAY_LOG_WINDOW_MS = 5 * 60_000
@@ -1011,6 +1086,7 @@ export async function createProxyBridge({
               headers: proxyAuth ? { ...headers, 'proxy-authorization': proxyAuth } : headers,
               createConnection: () => socket,
             })
+            noteCandidateSuccess(candidate)
             break
           }
           const { socket } = await dialCandidate(candidate, targetHost, targetPort, timeoutMs)
@@ -1025,8 +1101,10 @@ export async function createProxyBridge({
             headers,
             createConnection: (_opts, oncreate) => createTargetConnection(socket, oncreate),
           })
+          noteCandidateSuccess(candidate)
           break
         } catch (error) {
+          noteCandidateFailure(candidate)
           // The socket is pre-dialed before the request adopts it, so a throw after the dial
           // (e.g. request construction) must not leak it; the error handler below would only
           // destroy it once every candidate has failed.
@@ -1224,7 +1302,10 @@ export async function createProxyBridge({
       const candidates = await resolveCandidates(targetUrl, authority.host, authority.port, 'https:')
       let upstream
       try {
-        ;({ socket: upstream } = await dialWithFallback(candidates, authority.host, authority.port, timeoutMs))
+        ;({ socket: upstream } = await dialWithFallback(candidates, authority.host, authority.port, timeoutMs, {
+          onCandidateFailure: noteCandidateFailure,
+          onCandidateSuccess: noteCandidateSuccess,
+        }))
       } catch (error) {
         invalidateSystemProxyCache(candidates._systemProxyCacheKey)
         throw error

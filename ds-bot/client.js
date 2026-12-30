@@ -39897,7 +39897,9 @@ function teamActions({ call: call2, after, partFor, roster, ui, live: live2, car
     roomTodoClear: (roomId) => after(call2("room-todo", { roomId, action: "clear" })),
     send: (sessionId, text, options = {}) => {
       const explicitRequestId = typeof options.requestId === "string" && options.requestId.trim() !== "" ? options.requestId.trim() : void 0;
+      const generatedFresh = options.request === void 0 && explicitRequestId === void 0;
       const request2 = options.request ?? { requestId: explicitRequestId ?? newSendRequestId() };
+      const freshFirstAttempt = options.fresh === true || generatedFresh;
       const payload = {
         sessionId: partFor(sessionId),
         text,
@@ -39913,7 +39915,7 @@ function teamActions({ call: call2, after, partFor, roster, ui, live: live2, car
       };
       const send = async () => {
         try {
-          return await dispatch(payload);
+          return await dispatch(freshFirstAttempt ? { ...payload, fresh: true } : payload);
         } catch (error) {
           if (deliveryPhaseOf(error) === DELIVERY_PHASE.DELIVERED_UNKNOWN) {
             request2.phase = DELIVERY_PHASE.DELIVERED_UNKNOWN;

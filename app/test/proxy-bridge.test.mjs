@@ -2289,3 +2289,113 @@ test('createFetch({ headersTimeoutMs }) aborts stalled proxies/upstreams cleanly
     await Promise.all([closeServer(silentProxy), closeServer(slowBodyServer)])
   }
 })
+
+test('proxy bridge negative-caches timed-out system proxy lookups across paths and recovers after cooldown', async () => {
+  const targetServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end(`ok:${req.url}`)
+  })
+  const targetPort = await listen(targetServer)
+
+  let fakeNow = 10_000
+  let lookupCalls = 0
+  let shouldHang = true
+  const bridge = await createProxyBridge({
+    getPrefs: () => ({ mode: 'system', url: '', bypass: '' }),
+    resolveSystemProxy: async () => {
+      lookupCalls += 1
+      if (shouldHang) return new Promise(() => {})
+      return 'DIRECT'
+    },
+    getEnvProxy: () => ({ http: null, https: null, noProxy: '' }),
+    allowLoopbackTargets: true,
+    systemProxyLookupTimeoutMs: 60,
+    systemProxyErrorTtlMs: 5_000,
+    timeoutMs: 2_000,
+    now: () => fakeNow,
+    log: { warn() {}, error() {} },
+  })
+
+  try {
+    const appFetch = bridge.createFetch()
+    const r1 = await appFetch(`http://127.0.0.1:${String(targetPort)}/path-a`)
+    assert.equal(r1.status, 200)
+    assert.equal(await r1.text(), 'ok:/path-a')
+    assert.equal(lookupCalls, 1)
+
+    // Subsequent requests to a different path during error cooldown must skip the stalled resolver immediately.
+    const t2 = Date.now()
+    const r2 = await appFetch(`http://127.0.0.1:${String(targetPort)}/path-b`)
+    assert.equal(r2.status, 200)
+    assert.equal(await r2.text(), 'ok:/path-b')
+    assert.equal(lookupCalls, 1, 'timed-out resolver must not be re-invoked during negative cooldown')
+    assert.ok(Date.now() - t2 < 45, 'cached fallback must not stall on systemProxyLookupTimeoutMs')
+
+    // After cooldown expires, resolver is probed again and recovers normally.
+    shouldHang = false
+    fakeNow += 6_000
+    const r3 = await appFetch(`http://127.0.0.1:${String(targetPort)}/path-c`)
+    assert.equal(r3.status, 200)
+    assert.equal(await r3.text(), 'ok:/path-c')
+    assert.equal(lookupCalls, 2)
+  } finally {
+    await bridge.close()
+    await closeServer(targetServer)
+  }
+})
+
+test('proxy bridge demotes recently failed proxy candidates behind healthy fallbacks during cooldown', async () => {
+  const targetServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end(`direct:${req.url}`)
+  })
+  const targetPort = await listen(targetServer)
+
+  // Blackhole listener: accepts TCP then never replies, forcing dial timeout on first request.
+  const blackholeSockets = new Set()
+  let badHits = 0
+  const blackhole = net.createServer((sock) => {
+    badHits += 1
+    blackholeSockets.add(sock)
+    sock.once('close', () => blackholeSockets.delete(sock))
+  })
+  const blackholePort = await listen(blackhole)
+
+  let fakeNow = 50_000
+  const bridge = await createProxyBridge({
+    getPrefs: () => ({ mode: 'system', url: '', bypass: '' }),
+    resolveSystemProxy: async () => `SOCKS5 127.0.0.1:${String(blackholePort)}; DIRECT`,
+    getEnvProxy: () => ({ http: null, https: null, noProxy: '' }),
+    allowLoopbackTargets: true,
+    timeoutMs: 80,
+    badProxyCooldownMs: 10_000,
+    now: () => fakeNow,
+    log: { warn() {}, error() {} },
+  })
+
+  try {
+    const appFetch = bridge.createFetch()
+    const r1 = await appFetch(`http://127.0.0.1:${String(targetPort)}/first`)
+    assert.equal(r1.status, 200)
+    assert.equal(await r1.text(), 'direct:/first')
+    assert.equal(badHits, 1)
+
+    // Second request during badProxyCooldownMs tries DIRECT first without waiting on the blackhole proxy.
+    const t2 = Date.now()
+    const r2 = await appFetch(`http://127.0.0.1:${String(targetPort)}/second`)
+    assert.equal(r2.status, 200)
+    assert.equal(await r2.text(), 'direct:/second')
+    assert.equal(badHits, 1, 'demoted bad proxy must not be tried before healthy DIRECT during cooldown')
+    assert.ok(Date.now() - t2 < 60, 'healthy fallback must be used immediately without serial dial timeout')
+
+    // After cooldown expires, primary candidate is probed again.
+    fakeNow += 11_000
+    const r3 = await appFetch(`http://127.0.0.1:${String(targetPort)}/third`)
+    assert.equal(r3.status, 200)
+    assert.equal(badHits, 2)
+  } finally {
+    for (const s of blackholeSockets) s.destroy()
+    await bridge.close()
+    await Promise.all([closeServer(blackhole), closeServer(targetServer)])
+  }
+})
