@@ -85327,6 +85327,237 @@ function SettingsTour({ tour, currentPage, dialogRef, hasProviders, onNavigate, 
   );
 }
 
+// src/client/host-service.js
+var EMPTY_SESSION_STATUS = /* @__PURE__ */ new Map();
+var EMPTY_PENDING_INTERACTIONS = /* @__PURE__ */ new Map();
+function mergeSessionStatusAndPending(statusMap, pendingMap) {
+  if (!pendingMap || pendingMap.size === 0) return statusMap ?? EMPTY_SESSION_STATUS;
+  const base = statusMap ?? EMPTY_SESSION_STATUS;
+  const merged = new Map(base);
+  for (const [sessionId, entry] of pendingMap) {
+    const interaction = entry?.pendingInteraction ?? (entry?.kind ? entry : void 0);
+    if (interaction === void 0) continue;
+    const existing = merged.get(sessionId);
+    merged.set(sessionId, { ...existing ?? { running: false }, pendingInteraction: interaction });
+  }
+  return merged;
+}
+function contextPropertyKeys(name) {
+  if (typeof name !== "string" || name.length === 0) return [];
+  if (name.includes(".")) return [name, name.replaceAll(".", ":")];
+  if (name.includes(":")) return [name, name.replaceAll(":", ".")];
+  return [name];
+}
+function hasContextProperty(ctx, name) {
+  const props = ctx?.reflect?.props;
+  if (!props) return false;
+  return contextPropertyKeys(name).some((key) => Object.hasOwn(props, key));
+}
+function resolveServiceKey(ctx, serviceName, propName) {
+  const dotted = `${serviceName}.${propName}`;
+  const colon = `${serviceName}:${propName}`;
+  const props = ctx?.reflect?.props;
+  if (props && Object.hasOwn(props, colon) && !Object.hasOwn(props, dotted)) return colon;
+  return dotted;
+}
+function resolveServiceInjectKeys(ctx, serviceName, propName) {
+  const dotted = `${serviceName}.${propName}`;
+  const colon = `${serviceName}:${propName}`;
+  const props = ctx?.reflect?.props;
+  if (props) {
+    const hasColon = Object.hasOwn(props, colon);
+    const hasDotted = Object.hasOwn(props, dotted);
+    if (hasColon && !hasDotted) return [colon];
+    if (hasDotted && !hasColon) return [dotted];
+  }
+  return [dotted, colon];
+}
+function readServiceMember(ctx, serviceName, propName) {
+  const keys = contextPropertyKeys(`${serviceName}.${propName}`);
+  for (const key of keys) {
+    const direct = ctx?.get?.(key);
+    if (direct !== void 0) return direct;
+  }
+  if (hasContextProperty(ctx, keys[0])) return void 0;
+  return ctx?.get?.(serviceName)?.[propName];
+}
+function callServiceMethod(ctx, serviceName, methodName, ...args) {
+  const keys = contextPropertyKeys(`${serviceName}.${methodName}`);
+  for (const key of keys) {
+    const direct = ctx?.get?.(key);
+    if (typeof direct === "function") return direct(...args);
+  }
+  if (hasContextProperty(ctx, keys[0])) return void 0;
+  const service2 = ctx?.get?.(serviceName);
+  return typeof service2?.[methodName] === "function" ? service2[methodName](...args) : void 0;
+}
+function createSessionStatusSource(ctx) {
+  const uiSession = ctx.uiSession;
+  const listeners6 = /* @__PURE__ */ new Set();
+  const pendingListeners = /* @__PURE__ */ new Set();
+  let disposed = false;
+  let active = null;
+  let unsubActive = null;
+  let injectedSource = null;
+  let fallbackSource = null;
+  let activePending = null;
+  let unsubPending = null;
+  let injectedPending = null;
+  let fallbackPending = null;
+  let cachedStatusRef;
+  let cachedPendingRef;
+  let cachedMerged = EMPTY_SESSION_STATUS;
+  const emit = () => {
+    if (disposed) return;
+    for (const listener of Array.from(listeners6)) {
+      try {
+        listener();
+      } catch {
+      }
+    }
+  };
+  const emitPending = () => {
+    if (disposed) return;
+    for (const listener of Array.from(pendingListeners)) {
+      try {
+        listener();
+      } catch {
+      }
+    }
+    emit();
+  };
+  const rebind = () => {
+    if (disposed) return;
+    const next = injectedSource ?? fallbackSource ?? null;
+    if (next === active) return;
+    unsubActive?.();
+    unsubActive = null;
+    active = next;
+    if (active && typeof active.subscribe === "function") {
+      unsubActive = active.subscribe(emit);
+    }
+    emit();
+  };
+  const rebindPending = () => {
+    if (disposed) return;
+    const next = injectedPending ?? fallbackPending ?? null;
+    if (next === activePending) return;
+    unsubPending?.();
+    unsubPending = null;
+    activePending = next;
+    if (activePending && typeof activePending.subscribe === "function") {
+      unsubPending = activePending.subscribe(emitPending);
+    }
+    emitPending();
+  };
+  const fibers = [];
+  const watchSplitObservable = (serviceName, propName, onUpdate) => {
+    if (typeof ctx.inject !== "function") return;
+    const keys = resolveServiceInjectKeys(ctx, serviceName, propName);
+    const values = /* @__PURE__ */ new Map();
+    const colonKey = `${serviceName}:${propName}`;
+    const dottedKey = `${serviceName}.${propName}`;
+    const publish2 = () => {
+      onUpdate(values.get(colonKey) ?? values.get(dottedKey) ?? null);
+    };
+    for (const key of keys) {
+      const fiber = ctx.inject([key], (scope) => {
+        scope.effect(() => {
+          if (disposed) return () => {
+          };
+          const observable = scope[key];
+          values.set(key, observable && typeof observable.getSnapshot === "function" ? observable : null);
+          publish2();
+          return () => {
+            values.delete(key);
+            publish2();
+          };
+        }, `ds-bot: ${key}`);
+      });
+      if (fiber) fibers.push(fiber);
+    }
+  };
+  watchSplitObservable("uiSession", "sessionStatus", (source) => {
+    injectedSource = source;
+    rebind();
+  });
+  watchSplitObservable("uiSession", "pendingInteractions", (pending) => {
+    injectedPending = pending;
+    rebindPending();
+  });
+  if (!hasContextProperty(ctx, "uiSession.sessionStatus")) {
+    const direct = uiSession?.sessionStatus;
+    if (direct && typeof direct.getSnapshot === "function") {
+      fallbackSource = direct;
+      rebind();
+    }
+  }
+  if (!hasContextProperty(ctx, "uiSession.pendingInteractions")) {
+    const directPending = uiSession?.pendingInteractions;
+    if (directPending && typeof directPending.getSnapshot === "function") {
+      fallbackPending = directPending;
+      rebindPending();
+    }
+  }
+  const getMergedSnapshot = () => {
+    if (disposed) return EMPTY_SESSION_STATUS;
+    const statusMap = active?.getSnapshot?.() ?? EMPTY_SESSION_STATUS;
+    const pendingMap = activePending?.getSnapshot?.() ?? EMPTY_PENDING_INTERACTIONS;
+    if (statusMap === cachedStatusRef && pendingMap === cachedPendingRef) return cachedMerged;
+    cachedStatusRef = statusMap;
+    cachedPendingRef = pendingMap;
+    cachedMerged = mergeSessionStatusAndPending(statusMap, pendingMap);
+    return cachedMerged;
+  };
+  return {
+    hasActiveSource: () => !disposed && (active !== null || activePending !== null),
+    source: {
+      getSnapshot: getMergedSnapshot,
+      subscribe: (listener) => {
+        if (disposed) return () => {
+        };
+        listeners6.add(listener);
+        return () => {
+          listeners6.delete(listener);
+        };
+      }
+    },
+    pendingInteractions: {
+      getSnapshot: () => disposed ? EMPTY_PENDING_INTERACTIONS : activePending?.getSnapshot?.() ?? EMPTY_PENDING_INTERACTIONS,
+      subscribe: (listener) => {
+        if (disposed) return () => {
+        };
+        pendingListeners.add(listener);
+        return () => {
+          pendingListeners.delete(listener);
+        };
+      }
+    },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      unsubActive?.();
+      unsubActive = null;
+      active = null;
+      injectedSource = null;
+      fallbackSource = null;
+      unsubPending?.();
+      unsubPending = null;
+      activePending = null;
+      injectedPending = null;
+      fallbackPending = null;
+      cachedStatusRef = void 0;
+      cachedPendingRef = void 0;
+      cachedMerged = EMPTY_SESSION_STATUS;
+      listeners6.clear();
+      pendingListeners.clear();
+      for (const fiber of fibers.splice(0)) {
+        fiber?.dispose?.();
+      }
+    }
+  };
+}
+
 // src/client/settings-preferences.js
 var import_react72 = require("react");
 var import_react_dom16 = require("react-dom");
@@ -85605,7 +85836,7 @@ function settingsPreferences(ctx) {
       subscribe: (listener) => ctx.get("sidebarRightTabs")?.subscribe(listener) ?? (() => {
       })
     },
-    permissionCatalog: () => Promise.resolve().then(() => ctx.get("remote.permissionPresets")?.catalog() ?? { ok: false }),
+    permissionCatalog: () => Promise.resolve().then(() => readServiceMember(ctx, "remote", "permissionPresets")?.catalog() ?? { ok: false }),
     subscribePermission: (listener) => {
       const stop = ctx.get("remote")?.$on?.("permission-presets/catalog-changed", listener);
       const reset = ctx.on?.("connection/reset", listener);
@@ -108547,197 +108778,6 @@ function createConnectionFeedback(onChange, {
   };
 }
 
-// src/client/host-service.js
-var EMPTY_SESSION_STATUS = /* @__PURE__ */ new Map();
-var EMPTY_PENDING_INTERACTIONS = /* @__PURE__ */ new Map();
-function mergeSessionStatusAndPending(statusMap, pendingMap) {
-  if (!pendingMap || pendingMap.size === 0) return statusMap ?? EMPTY_SESSION_STATUS;
-  const base = statusMap ?? EMPTY_SESSION_STATUS;
-  const merged = new Map(base);
-  for (const [sessionId, entry] of pendingMap) {
-    const interaction = entry?.pendingInteraction ?? (entry?.kind ? entry : void 0);
-    if (interaction === void 0) continue;
-    const existing = merged.get(sessionId);
-    merged.set(sessionId, { ...existing ?? { running: false }, pendingInteraction: interaction });
-  }
-  return merged;
-}
-function hasContextProperty(ctx, name) {
-  const props = ctx?.reflect?.props;
-  return Boolean(props && Object.prototype.hasOwnProperty.call(props, name));
-}
-function readServiceMember(ctx, serviceName, propName) {
-  const dotted = `${serviceName}.${propName}`;
-  const direct = ctx?.get?.(dotted);
-  if (direct !== void 0) return direct;
-  if (hasContextProperty(ctx, dotted)) return void 0;
-  return ctx?.get?.(serviceName)?.[propName];
-}
-function callServiceMethod(ctx, serviceName, methodName, ...args) {
-  const dotted = `${serviceName}.${methodName}`;
-  const direct = ctx?.get?.(dotted);
-  if (typeof direct === "function") return direct(...args);
-  if (hasContextProperty(ctx, dotted)) return void 0;
-  const service2 = ctx?.get?.(serviceName);
-  return typeof service2?.[methodName] === "function" ? service2[methodName](...args) : void 0;
-}
-function createSessionStatusSource(ctx) {
-  const uiSession = ctx.uiSession;
-  const listeners6 = /* @__PURE__ */ new Set();
-  const pendingListeners = /* @__PURE__ */ new Set();
-  let disposed = false;
-  let active = null;
-  let unsubActive = null;
-  let dottedSource = null;
-  let fallbackSource = null;
-  let activePending = null;
-  let unsubPending = null;
-  let dottedPending = null;
-  let fallbackPending = null;
-  let cachedStatusRef;
-  let cachedPendingRef;
-  let cachedMerged = EMPTY_SESSION_STATUS;
-  const emit = () => {
-    if (disposed) return;
-    for (const listener of Array.from(listeners6)) {
-      try {
-        listener();
-      } catch {
-      }
-    }
-  };
-  const emitPending = () => {
-    if (disposed) return;
-    for (const listener of Array.from(pendingListeners)) {
-      try {
-        listener();
-      } catch {
-      }
-    }
-    emit();
-  };
-  const rebind = () => {
-    if (disposed) return;
-    const next = dottedSource ?? fallbackSource ?? null;
-    if (next === active) return;
-    unsubActive?.();
-    unsubActive = null;
-    active = next;
-    if (active && typeof active.subscribe === "function") {
-      unsubActive = active.subscribe(emit);
-    }
-    emit();
-  };
-  const rebindPending = () => {
-    if (disposed) return;
-    const next = dottedPending ?? fallbackPending ?? null;
-    if (next === activePending) return;
-    unsubPending?.();
-    unsubPending = null;
-    activePending = next;
-    if (activePending && typeof activePending.subscribe === "function") {
-      unsubPending = activePending.subscribe(emitPending);
-    }
-    emitPending();
-  };
-  const dottedFiber = typeof ctx.inject === "function" ? ctx.inject(["uiSession.sessionStatus"], (scope) => {
-    scope.effect(() => {
-      if (disposed) return () => {
-      };
-      const status = scope["uiSession.sessionStatus"];
-      dottedSource = status && typeof status.getSnapshot === "function" ? status : null;
-      rebind();
-      return () => {
-        dottedSource = null;
-        rebind();
-      };
-    }, "ds-bot: uiSession.sessionStatus");
-  }) : null;
-  const pendingFiber = typeof ctx.inject === "function" ? ctx.inject(["uiSession.pendingInteractions"], (scope) => {
-    scope.effect(() => {
-      if (disposed) return () => {
-      };
-      const pending = scope["uiSession.pendingInteractions"];
-      dottedPending = pending && typeof pending.getSnapshot === "function" ? pending : null;
-      rebindPending();
-      return () => {
-        dottedPending = null;
-        rebindPending();
-      };
-    }, "ds-bot: uiSession.pendingInteractions");
-  }) : null;
-  if (!hasContextProperty(ctx, "uiSession.sessionStatus")) {
-    const direct = uiSession?.sessionStatus;
-    if (direct && typeof direct.getSnapshot === "function") {
-      fallbackSource = direct;
-      rebind();
-    }
-  }
-  if (!hasContextProperty(ctx, "uiSession.pendingInteractions")) {
-    const directPending = uiSession?.pendingInteractions;
-    if (directPending && typeof directPending.getSnapshot === "function") {
-      fallbackPending = directPending;
-      rebindPending();
-    }
-  }
-  const getMergedSnapshot = () => {
-    if (disposed) return EMPTY_SESSION_STATUS;
-    const statusMap = active?.getSnapshot?.() ?? EMPTY_SESSION_STATUS;
-    const pendingMap = activePending?.getSnapshot?.() ?? EMPTY_PENDING_INTERACTIONS;
-    if (statusMap === cachedStatusRef && pendingMap === cachedPendingRef) return cachedMerged;
-    cachedStatusRef = statusMap;
-    cachedPendingRef = pendingMap;
-    cachedMerged = mergeSessionStatusAndPending(statusMap, pendingMap);
-    return cachedMerged;
-  };
-  return {
-    hasActiveSource: () => !disposed && (active !== null || activePending !== null),
-    source: {
-      getSnapshot: getMergedSnapshot,
-      subscribe: (listener) => {
-        if (disposed) return () => {
-        };
-        listeners6.add(listener);
-        return () => {
-          listeners6.delete(listener);
-        };
-      }
-    },
-    pendingInteractions: {
-      getSnapshot: () => disposed ? EMPTY_PENDING_INTERACTIONS : activePending?.getSnapshot?.() ?? EMPTY_PENDING_INTERACTIONS,
-      subscribe: (listener) => {
-        if (disposed) return () => {
-        };
-        pendingListeners.add(listener);
-        return () => {
-          pendingListeners.delete(listener);
-        };
-      }
-    },
-    dispose: () => {
-      if (disposed) return;
-      disposed = true;
-      unsubActive?.();
-      unsubActive = null;
-      active = null;
-      dottedSource = null;
-      fallbackSource = null;
-      unsubPending?.();
-      unsubPending = null;
-      activePending = null;
-      dottedPending = null;
-      fallbackPending = null;
-      cachedStatusRef = void 0;
-      cachedPendingRef = void 0;
-      cachedMerged = EMPTY_SESSION_STATUS;
-      listeners6.clear();
-      pendingListeners.clear();
-      dottedFiber?.dispose?.();
-      pendingFiber?.dispose?.();
-    }
-  };
-}
-
 // src/client/settings-shell.js
 var import_react110 = require("react");
 var import_react_dom20 = require("react-dom");
@@ -109426,10 +109466,25 @@ function installSettingsShell(ctx, { face, actions, ui, held }) {
     })
   ];
   if (carrier?.protocolVersion === 1) {
-    disposers.push(slots.inject("sidebar.toggle.badge", () => slots.register({
-      name: "sidebar.toggle.badge",
-      inject: () => ({ hooks: { desktopUpdate: update.store, connectionState } })
-    }, DesktopUpdateBadge)));
+    disposers.push(slots.inject("sidebar.toggle.badge", () => {
+      try {
+        const rawEntries = typeof slots.entries === "function" ? slots.entries("sidebar.toggle.badge") : [];
+        const existing = Array.isArray(rawEntries) ? rawEntries : [];
+        const priority = Math.max(
+          100,
+          ...existing.map((entry) => Number.isFinite(entry?.options?.priority) ? entry.options.priority + 1 : 1)
+        );
+        return slots.register({
+          name: "sidebar.toggle.badge",
+          priority,
+          inject: () => ({ hooks: { desktopUpdate: update.store, connectionState } })
+        }, DesktopUpdateBadge);
+      } catch (error) {
+        console.warn("[ds-bot] sidebar.toggle.badge is already occupied; keeping existing badge", error);
+        return () => {
+        };
+      }
+    }));
   }
   const fibers = [
     ctx.inject(["shortcuts"], (scope) => {
@@ -109521,10 +109576,26 @@ function installSettingsShell(ctx, { face, actions, ui, held }) {
         };
       }, "ds-bot: code work view row");
     }),
-    ctx.inject(["remote", "remote.settings", "configForms"], (scope) => {
-      if (!scope.remote.$host?.isLoopback) return;
-      scope.effect(() => {
-        const doc = documentSource(scope.configForms.describe(), () => scope.remote.settings.openSettingsDocument());
+    (() => {
+      const bindings = /* @__PURE__ */ new Map();
+      let activeBinding = null;
+      let cleanupAction = null;
+      let disposed = false;
+      const releaseAction = () => {
+        const off = cleanupAction;
+        cleanupAction = null;
+        activeBinding = null;
+        off?.();
+      };
+      const rebind = () => {
+        if (disposed) return;
+        const nextBinding = bindings.get("remote:settings") ?? bindings.get("remote.settings") ?? null;
+        if (nextBinding?.settings === activeBinding?.settings && nextBinding?.configForms === activeBinding?.configForms) return;
+        releaseAction();
+        if (!nextBinding) return;
+        activeBinding = nextBinding;
+        const { configForms, settings } = nextBinding;
+        const doc = documentSource(configForms.describe(), () => settings.openSettingsDocument());
         const off = slots.inject("settings.action", () => slots.register({
           name: "settings.action",
           id: "open-document",
@@ -109535,12 +109606,34 @@ function installSettingsShell(ctx, { face, actions, ui, held }) {
             void doc.load();
           } })
         }, OpenDocumentAction));
-        return () => {
+        cleanupAction = () => {
           off();
           doc.dispose();
         };
-      }, "ds-bot: settings file action");
-    })
+      };
+      const subFibers = resolveServiceInjectKeys(ctx, "remote", "settings").map((key) => ctx.inject(["remote", key, "configForms"], (scope) => {
+        if (!scope.remote.$host?.isLoopback) return;
+        scope.effect(() => {
+          if (disposed) return () => {
+          };
+          const settings = scope[key] ?? readServiceMember(scope, "remote", "settings");
+          if (!settings || typeof settings.openSettingsDocument !== "function") return () => {
+          };
+          bindings.set(key, { configForms: scope.configForms, settings });
+          rebind();
+          return () => {
+            bindings.delete(key);
+            rebind();
+          };
+        }, `ds-bot: settings file action (${key})`);
+      }));
+      return () => {
+        disposed = true;
+        bindings.clear();
+        releaseAction();
+        for (const fiber of subFibers) fiber?.dispose?.();
+      };
+    })()
   ];
   return {
     openOnboarding,
@@ -125330,11 +125423,11 @@ ${rules.join("\n")}` : rules.join("\n");
         if (controller === void 0 || span === void 0) return;
         controller.toggleSource(CHATS_SOURCE, { trigger: "@", query: "", quoted: false, position: "inline", span });
       },
-      speech: () => ctx.get("remote.speech") ?? void 0,
+      speech: () => readServiceMember(ctx, "remote", "speech") ?? void 0,
       voiceSetup: (providerId) => {
         const navigation = ctx.get("pluginNavigation");
         if (navigation !== void 0) return { navigate: () => navigation.openBundle(VOICE_BUNDLE) };
-        const speech = ctx.get("remote.speech");
+        const speech = readServiceMember(ctx, "remote", "speech");
         return speech === void 0 || typeof providerId !== "string" || providerId.trim() === "" ? null : { prepare: () => requestPreparation(speech, providerId) };
       },
       closingReply: (sessionId, turn) => {
@@ -125531,15 +125624,30 @@ ${rules.join("\n")}` : rules.join("\n");
         offDirectMounted = null;
         off?.();
       };
-      const mountedFiber = scope.inject(["sidebarRight.mounted"], (mountedScope) => {
-        mountedScope.effect(() => {
+      let activeMounted = null;
+      let offInjectedMounted = null;
+      const injectedMounted = /* @__PURE__ */ new Map();
+      const rebindInjectedMounted = () => {
+        const next = injectedMounted.get("sidebarRight:mounted") ?? injectedMounted.get("sidebarRight.mounted") ?? null;
+        if (next === activeMounted) return;
+        offInjectedMounted?.();
+        offInjectedMounted = null;
+        activeMounted = next;
+        if (activeMounted && typeof activeMounted.subscribe === "function") {
           releaseDirectMounted();
-          const off = mountedScope["sidebarRight.mounted"]?.subscribe?.(() => switchWindow.moved());
+          offInjectedMounted = activeMounted.subscribe(() => switchWindow.moved()) ?? null;
+        }
+      };
+      const mountedFibers = resolveServiceInjectKeys(scope, "sidebarRight", "mounted").map((key) => scope.inject([key], (mountedScope) => {
+        mountedScope.effect(() => {
+          injectedMounted.set(key, mountedScope[key] ?? null);
+          rebindInjectedMounted();
           return () => {
-            off?.();
+            injectedMounted.delete(key);
+            rebindInjectedMounted();
           };
-        }, "ds-bot: sidebarRight.mounted");
-      });
+        }, `ds-bot: ${key}`);
+      }));
       if (!hasContextProperty(scope, "sidebarRight.mounted")) {
         offDirectMounted = scope.sidebarRight?.mounted?.subscribe?.(() => switchWindow.moved()) ?? null;
       }
@@ -125553,7 +125661,11 @@ ${rules.join("\n")}` : rules.join("\n");
         clearTimeout(switchTimer);
         observer2.disconnect();
         releaseDirectMounted();
-        mountedFiber.dispose();
+        offInjectedMounted?.();
+        offInjectedMounted = null;
+        activeMounted = null;
+        injectedMounted.clear();
+        for (const fiber of mountedFibers) fiber?.dispose?.();
         offUi();
       };
     }, "ds-bot: one right panel");

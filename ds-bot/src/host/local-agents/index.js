@@ -1346,7 +1346,7 @@ export function install(rt, {
         if (typeof sid === 'string') privateArchiveIds.add(sid)
       }
     }
-    const archivedRaw = ctx.get?.('workspaceRegistry')?.archivedSessionIds ?? ctx.workspaceRegistry?.archivedSessionIds
+    const archivedRaw = serviceOf(ctx, 'workspaceRegistry')?.archivedSessionIds
     const restorableArchived = new Set()
     if (Array.isArray(archivedRaw) || archivedRaw instanceof Set) {
       for (const sid of archivedRaw) {
@@ -1517,7 +1517,7 @@ export function install(rt, {
         if (typeof sid === 'string') privateArchiveIds.add(sid)
       }
     }
-    const archivedRaw = ctx.get?.('workspaceRegistry')?.archivedSessionIds ?? ctx.workspaceRegistry?.archivedSessionIds
+    const archivedRaw = serviceOf(ctx, 'workspaceRegistry')?.archivedSessionIds
     const restorableArchived = new Set()
     if (Array.isArray(archivedRaw) || archivedRaw instanceof Set) {
       for (const sid of archivedRaw) {
