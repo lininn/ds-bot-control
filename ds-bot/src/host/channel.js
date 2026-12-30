@@ -23,6 +23,7 @@ import { phoneRoutes } from './phone.js'
 import { providerRoutes } from './providers.js'
 import { telemetryRoutes } from './telemetry.js'
 import { mcpCallsRoutes } from './mcp-calls.js'
+import { isHiddenPeerTurnFor } from './steer.js'
 import { sideAppRoutes } from './side-app.js'
 import { localAgentAccountRoutes } from './local-agents/index.js'
 import { xaiPlanRoutes } from './xai-plan.js'
@@ -3135,14 +3136,29 @@ export function install(rt) {
         blocks.splice(file.contentIndex ?? blocks.length, 0, { type: 'file', receiptId: receipt.receiptId })
       }
     }
-    await rt.ensureCapabilities(sessionId)
+    const isHiddenPeerTurnNow = () => isHiddenPeerTurnFor(rt, sessionId)
+    const capabilitiesReadyNow = rt.capabilitiesReady?.(sessionId) === true
+    // When steering an already-running session (not downgraded to 'queue' by a
+    // hidden peer turn) AND capabilities are already prepared/healthy, do not
+    // stall mid-turn user input behind a background reconciliation pass.
+    const liveRunningSteer = mode === 'steer'
+      && !isHiddenPeerTurnNow()
+      && ctx.get?.('agents')?.get?.(sessionId)?.status === 'running'
+      && capabilitiesReadyNow
+    if (liveRunningSteer) {
+      void Promise.resolve(rt.ensureCapabilities(sessionId)).catch(() => {})
+    } else {
+      await rt.ensureCapabilities(sessionId, { visible: true })
+    }
     // Never inject user `mode: 'steer'` into a running hidden peer delegation turn:
     // degrade cleanly to `'queue'` so foreground user input stays in the user's turn.
-    const ownerBotId = rt.chatOwners.get(sessionId)
-    const liveEntry = ownerBotId !== undefined ? rt.live?.get(sessionId) : undefined
-    const activeInfo = liveEntry?.info ?? liveEntry?.claimed?.find(item => item?.silent !== true)
-    const hiddenPeerTurn = ownerBotId !== undefined && rt.isHiddenBotWorkTurn?.(ownerBotId, activeInfo) === true
-    const promptMode = mode === 'steer' && !hiddenPeerTurn ? 'steer' : 'queue'
+    const promptMode = mode === 'steer' && !isHiddenPeerTurnNow() ? 'steer' : 'queue'
+    let ensuredVisible = !liveRunningSteer
+    const ensureVisibleIfNeeded = async () => {
+      if (ensuredVisible) return
+      ensuredVisible = true
+      await rt.ensureCapabilities(sessionId, { visible: true })
+    }
     // Linked clients choose their own idempotency key; it must not claim another channel's ID.
     const registerOwner = ownerComposer && !requestId.startsWith('im:') && !requestId.startsWith('api:')
     if (registerOwner) {
@@ -3182,10 +3198,12 @@ export function install(rt) {
           throw error
         }
       }
+      if (promptMode === 'queue') await ensureVisibleIfNeeded()
       try {
         if (!await sendPrompt(promptMode)) return { sessionId, requestId, deferred: true }
       } catch (error) {
         if (promptMode !== 'steer' || error?.code !== 'session/steer-unavailable') throw error
+        await ensureVisibleIfNeeded()
         if (!await sendPrompt('queue')) return { sessionId, requestId, deferred: true }
       }
       rt.clearCorruptSession?.(sessionId)

@@ -902,6 +902,31 @@ export function install(rt) {
     void run.then(() => stalled.delete(agent))
     rt.warn('ds-bot: capability mount for %s did not finish within %dms; continuing', sessionId, timeoutMs)
   }
+  const capabilitiesReady = (sessionId) => {
+    if (stopped) return false
+    const bot = botOfSession(sessionId)
+    if (!bot) return true
+    const agent = agents.get(sessionId)?.deref()
+    const agentMounts = mounts.get(agent)
+    if ((bot.capabilities ?? []).length === 0 && !loaded.get(sessionId)?.size && !agentMounts?.size) return true
+    if (!agent) return false
+    if (preparations.get(agent) !== undefined || activeReconciles.has(agent)) return false
+    if (hasTimedOutInflightMounts(agent)) return false
+    if ((inflightMounts.get(agent)?.size ?? 0) > 0) return false
+    let desired
+    try {
+      desired = desiredFor(agent, bot)
+    } catch {
+      return false
+    }
+    if (agentMounts !== undefined) {
+      for (const name of agentMounts.keys()) {
+        if (!desired.has(name)) return false
+      }
+    }
+    if (hasPendingCapabilityWork(agent, sessionId)) return false
+    return true
+  }
   async function ensureCapabilities(sessionId, options = {}) {
     await rt.load()
     const bot = botOfSession(sessionId)
@@ -1195,6 +1220,7 @@ export function install(rt) {
     capabilityStatusesView,
     reconcileCapabilities: reconcile,
     scheduleCapabilitiesReconcile: scheduleReconcile,
+    capabilitiesReady,
     ensureCapabilities,
     expandCapabilities: names => expandCapabilityNames(names, library()),
     changeCapabilityAttachment: changeAttachment,

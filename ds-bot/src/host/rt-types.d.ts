@@ -233,6 +233,8 @@ export interface HostRuntime {
   /** @owner src/host/secrets.js */
   canUseSecret: any
   /** @owner src/host/capabilities.js */
+  capabilitiesReady: any
+  /** @owner src/host/capabilities.js */
   capabilitiesStateSaved: any
   /** @owner src/host/capabilities.js, src/host/learning.js (legacy overwrite) */
   capabilityDelete: any
@@ -738,6 +740,8 @@ export interface HostRuntime {
   hasSessionControlEndpoint: any
   /** @owner src/host/turns.js */
   hasSubagents: any
+  /** @owner src/host/local-agents/index.js */
+  hasWarmLocalAgentSession: any
   /** @owner src/host/parts.js */
   heldBack: any
   /** @owner src/host/builtin-packs.js */
