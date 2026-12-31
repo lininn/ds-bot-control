@@ -1504,3 +1504,33 @@ test('session-question-hold pauses timed question expiry on the host, enforces o
     answers: [{ id: 'q1', selected: [], custom: 'yes, thanks' }],
   })
 })
+
+
+test('session-skills deduplicates repeated, case-variant, leading-slash, and blank skills (#4950)', async (t) => {
+  const h = makeHarness()
+  t.after(h.stop)
+  h.rt.state.rooms.r1 = { id: 'r1', name: 'iOS Group', sessionId: 'r1', members: ['m1'], sessions: { m1: 'r1-m1' } }
+  h.rt.roomOf = id => (id === 'r1' ? h.rt.state.rooms.r1 : undefined)
+
+  const catalog = h.ctx.get('sessionSkillCatalog')
+  catalog.list = async () => ({
+    skills: [
+      { name: '', description: 'empty' },
+      { name: ' / ', description: 'slash only' },
+      { name: 'ios-feature-dev', description: 'First description' },
+      { name: 'ios-feature-dev', description: 'Exact duplicate' },
+      { name: 'IOS-Feature-Dev', description: 'Case duplicate' },
+      { name: '/my-code-safety-audit', description: 'Leading slash' },
+      { name: 'my-code-safety-audit', description: 'Duplicate after slash strip' },
+      { name: 'sim-use', description: 'Simulator helper' },
+    ],
+  })
+
+  const roomRes = await h.call('session-skills', { sessionId: 'r1' })
+  assert.equal(roomRes.body.ok, true)
+  assert.deepEqual(roomRes.body.value.skills, [
+    { name: 'ios-feature-dev', description: 'First description' },
+    { name: '/my-code-safety-audit', description: 'Leading slash' },
+    { name: 'sim-use', description: 'Simulator helper' },
+  ])
+})

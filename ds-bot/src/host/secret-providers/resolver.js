@@ -19,7 +19,7 @@ function abortError() {
 export function createSecretResolver({ registry }) {
   /** @type {Map<string, { ok: true, value: string } | { ok: false, error: Error }>} */
   const cache = new Map()
-  /** @type {Map<string, { promise: Promise<{ ok: true, value: string } | { ok: false, error: Error }>, batch: { controller: AbortController, waiters: Set<object>, settled: boolean } }>} */
+  /** @type {Map<string, { promise: Promise<{ ok: true, value: string } | { ok: false, error: Error }>, batch: { controller: AbortController, waiters: Set<object>, settled: boolean, entries: Array<{ key: string, entry: object }> } }>} */
   const inflight = new Map()
   /** @type {Map<string, Promise<void>>} */
   const groupLocks = new Map()
@@ -28,6 +28,14 @@ export function createSecretResolver({ registry }) {
   let generation = 0
 
   const entryKey = (providerId, configKey, reference) => `${providerId}\0${configKey}\0${reference}`
+  const clearInflight = (item) => {
+    if (inflight.get(item.key) === item.entry) inflight.delete(item.key)
+  }
+  const clearBatchInflight = (batch) => {
+    for (const item of batch.entries) {
+      clearInflight(item)
+    }
+  }
 
   function getCached(providerId, config, reference) {
     return cache.get(entryKey(providerId, configKeyOf(config), reference))
@@ -92,7 +100,7 @@ export function createSecretResolver({ registry }) {
     const waits = []
     const attachedBatches = new Set()
     const waiterToken = {}
-    /** @type {Map<string, { providerId: string, config: any, configKey: string, batch: { controller: AbortController, waiters: Set<object>, settled: boolean }, items: Map<string, { reference: string, key: string, keyGen: number, resolve: Function }> }>} */
+    /** @type {Map<string, { providerId: string, config: any, configKey: string, batch: { controller: AbortController, waiters: Set<object>, settled: boolean, entries: Array<{ key: string, entry: object }> }, items: Map<string, { reference: string, key: string, keyGen: number, entry: object, resolve: Function }> }>} */
     const freshGroups = new Map()
 
     const attachBatch = (batch) => {
@@ -103,7 +111,7 @@ export function createSecretResolver({ registry }) {
 
     for (const item of missed) {
       const existing = inflight.get(item.key)
-      if (existing !== undefined) {
+      if (existing !== undefined && !existing.batch.controller.signal.aborted) {
         attachBatch(existing.batch)
         waits.push(existing.promise.then(res => results.set(item.reference, res)))
         continue
@@ -111,7 +119,7 @@ export function createSecretResolver({ registry }) {
       const groupKey = `${item.providerId}\0${item.configKey}`
       let group = freshGroups.get(groupKey)
       if (group === undefined) {
-        const batch = { controller: new AbortController(), waiters: new Set(), settled: false }
+        const batch = { controller: new AbortController(), waiters: new Set(), settled: false, entries: [] }
         group = { providerId: item.providerId, config: item.config, configKey: item.configKey, batch, items: new Map() }
         freshGroups.set(groupKey, group)
       }
@@ -119,11 +127,14 @@ export function createSecretResolver({ registry }) {
       if (group.items.has(item.key)) continue
       let done
       const promise = new Promise(resolveItem => { done = resolveItem })
-      inflight.set(item.key, { promise, batch: group.batch })
+      const entry = { promise, batch: group.batch }
+      inflight.set(item.key, entry)
+      group.batch.entries.push({ key: item.key, entry })
       group.items.set(item.key, {
         reference: item.reference,
         key: item.key,
         keyGen: keyGenerations.get(item.key) ?? 0,
+        entry,
         resolve: done,
       })
       waits.push(promise.then(res => results.set(item.reference, res)))
@@ -138,7 +149,7 @@ export function createSecretResolver({ registry }) {
         for (const item of group.items.values()) {
           const hit = cache.get(item.key)
           if (hit !== undefined) {
-            inflight.delete(item.key)
+            clearInflight(item)
             item.resolve(hit)
           } else {
             pending.push(item)
@@ -153,7 +164,7 @@ export function createSecretResolver({ registry }) {
           batch.settled = true
           const err = abortError()
           for (const item of pending) {
-            inflight.delete(item.key)
+            clearInflight(item)
             item.resolve({ ok: false, error: err })
           }
           return
@@ -168,7 +179,7 @@ export function createSecretResolver({ registry }) {
             if (generation === batchGen && (keyGenerations.get(item.key) ?? 0) === item.keyGen) {
               cache.set(item.key, outcome)
             }
-            inflight.delete(item.key)
+            clearInflight(item)
             item.resolve(outcome)
           }
           return
@@ -197,7 +208,7 @@ export function createSecretResolver({ registry }) {
             if (!skipCache && generation === batchGen && (keyGenerations.get(item.key) ?? 0) === item.keyGen) {
               cache.set(item.key, outcome)
             }
-            inflight.delete(item.key)
+            clearInflight(item)
             item.resolve(outcome)
           }
         } catch (error) {
@@ -211,7 +222,7 @@ export function createSecretResolver({ registry }) {
             if (!batchAborted && generation === batchGen && (keyGenerations.get(item.key) ?? 0) === item.keyGen) {
               cache.set(item.key, outcome)
             }
-            inflight.delete(item.key)
+            clearInflight(item)
             item.resolve(outcome)
           }
         }
@@ -227,6 +238,7 @@ export function createSecretResolver({ registry }) {
       for (const batch of attachedBatches) {
         batch.waiters.delete(waiterToken)
         if (propagateAbort && !batch.settled && batch.waiters.size === 0) {
+          clearBatchInflight(batch)
           batch.controller.abort()
         }
       }
