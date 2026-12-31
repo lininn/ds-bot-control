@@ -63,6 +63,31 @@ test('the LibreOffice engine ships as plain files beside the asar, the kit insid
   assert.equal(extra(join(root, beside.from, 'libreoffice-kit/lib/index.js'), stat), false)
 })
 
+// QuickJS WASM sandbox children (run_code) run under Node `--permission`. Node 24 refuses
+// ESM package resolution inside `app.asar` under `--permission`, so the worker entrypoints,
+// ds-bot's ESM `package.json`, and all QuickJS runtime packages (including
+// `@jitl/quickjs-ffi-types`) must be unpacked into `app.asar.unpacked`.
+test('QuickJS --permission sandbox workers, ds-bot package.json, and QuickJS packages are unpacked', () => {
+  const config = parse(readFileSync(new URL('../electron-builder.yml', import.meta.url), 'utf8'))
+  const root = resolve('app-fixture')
+  const filter = new FileMatcher(root, root, value => value, config.asarUnpack).createFilter()
+  const stat = { isDirectory: () => false }
+  for (const file of [
+    '@lininn/ds-bot/package.json',
+    '@lininn/ds-bot/src/host/sandbox-permission.js',
+    '@lininn/ds-bot/src/host/code-mode/sandbox-worker.mjs',
+    '@lininn/ds-bot/src/host/code-mode/sandbox-host.js',
+    '@lininn/ds-bot/src/host/code-mode/protocol.js',
+    '@lininn/ds-bot/src/host/code-mode/quickjs-memory.js',
+    'quickjs-emscripten-core/package.json',
+    'quickjs-emscripten-core/dist/index.mjs',
+    '@jitl/quickjs-ng-wasmfile-release-sync/package.json',
+    '@jitl/quickjs-ng-wasmfile-release-sync/dist/emscripten-module.wasm',
+    '@jitl/quickjs-ffi-types/package.json',
+    '@jitl/quickjs-ffi-types/dist/index.mjs',
+  ]) assert.equal(filter(join(root, 'node_modules', file), stat), true, file)
+})
+
 // Native Computer Use helpers must stay unpacked beside the asar so macOS/Windows
 // can execute their signed native binaries directly.
 test('native Computer Use helpers unpack beside the asar on macOS and Windows', () => {
