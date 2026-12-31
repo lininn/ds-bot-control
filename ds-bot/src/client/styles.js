@@ -1120,12 +1120,16 @@ button.bt-set-row:hover .bt-chevron{transform:translateX(2px);color:var(--bt-ink
 .bt-api-warn-check{display:flex;align-items:flex-start;gap:6px;padding:6px 14px 10px;font-size:12px;color:var(--bt-danger)}
 .bt-api-form .bt-api-warn-check{padding:2px 0 0}
 .bt-api-limits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.bt-api-limits-two{grid-template-columns:repeat(2,minmax(0,1fr));max-width:340px}
+.bt-api-defaults-controls{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
+.bt-api-defaults-controls .bt-api-field{flex:0 0 132px}
+.bt-api-token-limits-form{padding:12px 16px}
 .bt-api-form-actions{display:flex;justify-content:flex-end;gap:8px}
 .bt-api-token-row,.bt-api-audit-row{align-items:center}
 .bt-api-token-title{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .bt-api-token-actions,.bt-api-audit-actions{display:flex;align-items:center;gap:6px}
 .bt-api-status-err{color:var(--bt-danger)}
-@media(max-width:700px){.bt-api-bind{flex-direction:column;align-items:stretch}.bt-api-limits{grid-template-columns:1fr}}
+@media(max-width:700px){.bt-api-bind{flex-direction:column;align-items:stretch}.bt-api-limits{grid-template-columns:1fr}.bt-api-defaults-controls .bt-api-field{flex:1 1 120px}}
 
 /* Settings → Connectors. */
 .bt-connector{display:flex;flex-direction:column;gap:12px;padding:14px 16px}

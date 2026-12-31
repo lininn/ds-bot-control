@@ -310,6 +310,8 @@ export function install(rt, deps = {}) {
       port: cfg.port,
       boundPort: running ? boundPort : null,
       openaiCompat: cfg.openaiCompat,
+      rateLimitPerMin: cfg.rateLimitPerMin,
+      maxConcurrentRuns: cfg.maxConcurrentRuns,
       lanExposed: !isLoopbackHost(cfg.host),
       status: readOnly !== undefined ? 'readonly' : running ? 'running' : cfg.enabled && lastError ? 'error' : 'off',
       ...(readOnly !== undefined ? { readOnly } : {}),

@@ -1345,6 +1345,10 @@ var init_zh = __esm({
       "Never expires": "永不过期",
       "Max concurrent runs": "最大并发 Run",
       "Requests / min": "每分钟请求上限",
+      "Default limits": "默认限额",
+      "Used by tokens without their own limits.": "未单独设置限额的令牌使用此值。",
+      "Edit limits": "编辑限额",
+      "Leave blank to use the default limits.": "留空则使用默认限额。",
       "No tokens yet": "还没有访问令牌",
       "Recent API activity": "近期调用记录",
       "Audit log records metadata only (never tokens or message text).": "审计日志仅记录元数据，绝不保存令牌明文或消息内容。",
@@ -4567,6 +4571,10 @@ var init_ja = __esm({
       "Never expires": "無期限",
       "Max concurrent runs": "最大同時実行数",
       "Requests / min": "1分あたりのリクエスト上限",
+      "Default limits": "デフォルト上限",
+      "Used by tokens without their own limits.": "独自の上限を設定していないトークンに適用されます。",
+      "Edit limits": "上限を編集",
+      "Leave blank to use the default limits.": "空欄にするとデフォルト上限を使用します。",
       "No tokens yet": "トークンはまだありません",
       "Recent API activity": "最近の API アクティビティ",
       "Audit log records metadata only (never tokens or message text).": "監査ログはメタデータのみ記録します（トークンや本文は記録しません）。",
@@ -9178,6 +9186,10 @@ var init_ko = __esm({
       "Never expires": "만료 없음",
       "Max concurrent runs": "최대 동시 실행 수",
       "Requests / min": "분당 요청 제한",
+      "Default limits": "기본 한도",
+      "Used by tokens without their own limits.": "별도 한도를 설정하지 않은 토큰에 적용됩니다.",
+      "Edit limits": "한도 편집",
+      "Leave blank to use the default limits.": "비워 두면 기본 한도를 사용합니다.",
       "No tokens yet": "아직 토큰이 없습니다",
       "Recent API activity": "최근 API 활동",
       "Audit log records metadata only (never tokens or message text).": "감사 로그는 메타데이터만 기록합니다(토큰 및 메시지 내용 제외).",
@@ -13834,6 +13846,10 @@ var init_es = __esm({
       "Never expires": "Sin vencimiento",
       "Max concurrent runs": "Ejecuciones simultáneas máx.",
       "Requests / min": "Solicitudes / min",
+      "Default limits": "Límites predeterminados",
+      "Used by tokens without their own limits.": "Se usan en los tokens sin límites propios.",
+      "Edit limits": "Editar límites",
+      "Leave blank to use the default limits.": "Déjalo en blanco para usar los límites predeterminados.",
       "No tokens yet": "Aún no hay tokens",
       "Recent API activity": "Actividad reciente de la API",
       "Audit log records metadata only (never tokens or message text).": "El registro de auditoría solo guarda metadatos (nunca tokens ni texto de mensajes).",
@@ -18490,6 +18506,10 @@ var init_fr = __esm({
       "Never expires": "Sans expiration",
       "Max concurrent runs": "Exécutions simultanées max",
       "Requests / min": "Requêtes / min",
+      "Default limits": "Limites par défaut",
+      "Used by tokens without their own limits.": "Les jetons sans limites propres utilisent ces valeurs.",
+      "Edit limits": "Modifier les limites",
+      "Leave blank to use the default limits.": "Laissez vide pour utiliser les limites par défaut.",
       "No tokens yet": "Aucun jeton pour l’instant",
       "Recent API activity": "Activité API récente",
       "Audit log records metadata only (never tokens or message text).": "Le journal d’audit enregistre uniquement les métadonnées (jamais les jetons ni les messages).",
@@ -23101,6 +23121,10 @@ var init_de = __esm({
       "Never expires": "Läuft nie ab",
       "Max concurrent runs": "Max. gleichzeitige Läufe",
       "Requests / min": "Anfragen / Min.",
+      "Default limits": "Standardgrenzen",
+      "Used by tokens without their own limits.": "Gilt für Token ohne eigene Limits.",
+      "Edit limits": "Limits bearbeiten",
+      "Leave blank to use the default limits.": "Leer lassen, um die Standardlimits zu verwenden.",
       "No tokens yet": "Noch keine Token",
       "Recent API activity": "Letzte API-Aktivitäten",
       "Audit log records metadata only (never tokens or message text).": "Das Audit-Protokoll speichert nur Metadaten (niemals Token oder Nachrichtentexte).",
@@ -44713,12 +44737,16 @@ button.bt-set-row:hover .bt-chevron{transform:translateX(2px);color:var(--bt-ink
 .bt-api-warn-check{display:flex;align-items:flex-start;gap:6px;padding:6px 14px 10px;font-size:12px;color:var(--bt-danger)}
 .bt-api-form .bt-api-warn-check{padding:2px 0 0}
 .bt-api-limits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.bt-api-limits-two{grid-template-columns:repeat(2,minmax(0,1fr));max-width:340px}
+.bt-api-defaults-controls{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
+.bt-api-defaults-controls .bt-api-field{flex:0 0 132px}
+.bt-api-token-limits-form{padding:12px 16px}
 .bt-api-form-actions{display:flex;justify-content:flex-end;gap:8px}
 .bt-api-token-row,.bt-api-audit-row{align-items:center}
 .bt-api-token-title{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .bt-api-token-actions,.bt-api-audit-actions{display:flex;align-items:center;gap:6px}
 .bt-api-status-err{color:var(--bt-danger)}
-@media(max-width:700px){.bt-api-bind{flex-direction:column;align-items:stretch}.bt-api-limits{grid-template-columns:1fr}}
+@media(max-width:700px){.bt-api-bind{flex-direction:column;align-items:stretch}.bt-api-limits{grid-template-columns:1fr}.bt-api-defaults-controls .bt-api-field{flex:1 1 120px}}
 
 /* Settings → Connectors. */
 .bt-connector{display:flex;flex-direction:column;gap:12px;padding:14px 16px}
@@ -87641,6 +87669,8 @@ var OFF = {
   port: 17830,
   boundPort: null,
   openaiCompat: true,
+  maxConcurrentRuns: 4,
+  rateLimitPerMin: 120,
   lanExposed: false,
   status: "off",
   baseUrl: null,
@@ -87656,6 +87686,18 @@ var SCOPE_ITEMS = [
   { id: "approval", label: "approval", highRisk: true },
   { id: "team:manage", label: "team:manage", highRisk: true }
 ];
+var parseLimit = (raw, min, max) => {
+  const text = String(raw ?? "").trim();
+  if (text === "") return void 0;
+  const num2 = Number(text);
+  return Number.isInteger(num2) && num2 >= min && num2 <= max ? num2 : void 0;
+};
+var parseOptionalLimit = (raw, min, max) => {
+  const text = String(raw ?? "").trim();
+  if (text === "") return null;
+  const num2 = Number(text);
+  return Number.isInteger(num2) && num2 >= min && num2 <= max ? num2 : void 0;
+};
 function isLoopback(host) {
   const clean = String(host ?? "").trim().toLowerCase();
   return clean === "" || clean === "127.0.0.1" || clean === "localhost" || clean === "::1" || clean.startsWith("127.");
@@ -87707,6 +87749,8 @@ function ApiPage({ roster, actions, Section: Section2, Row: Row4 }) {
   const [host, setHost] = (0, import_react75.useState)(api.host);
   const [port, setPort] = (0, import_react75.useState)(String(api.port ?? 17830));
   const [confirmLan, setConfirmLan] = (0, import_react75.useState)(false);
+  const [defaultMaxConcurrent, setDefaultMaxConcurrent] = (0, import_react75.useState)(String(api.maxConcurrentRuns ?? 4));
+  const [defaultRateLimit, setDefaultRateLimit] = (0, import_react75.useState)(String(api.rateLimitPerMin ?? 120));
   const [busy, setBusy] = (0, import_react75.useState)(false);
   const [error, setError] = (0, import_react75.useState)(null);
   const [creating, setCreating] = (0, import_react75.useState)(false);
@@ -87722,6 +87766,9 @@ function ApiPage({ roster, actions, Section: Section2, Row: Row4 }) {
   const [maxConcurrent, setMaxConcurrent] = (0, import_react75.useState)("");
   const [rateLimit, setRateLimit] = (0, import_react75.useState)("");
   const [createdToken, setCreatedToken] = (0, import_react75.useState)(null);
+  const [editingLimits, setEditingLimits] = (0, import_react75.useState)(null);
+  const [editingMaxConcurrent, setEditingMaxConcurrent] = (0, import_react75.useState)("");
+  const [editingRateLimit, setEditingRateLimit] = (0, import_react75.useState)("");
   const [auditOpen, setAuditOpen] = (0, import_react75.useState)(false);
   const [audit, setAudit] = (0, import_react75.useState)({ entries: [], total: 0 });
   (0, import_react75.useEffect)(() => {
@@ -87729,6 +87776,10 @@ function ApiPage({ roster, actions, Section: Section2, Row: Row4 }) {
     setPort(String(api.port ?? 17830));
     setConfirmLan(false);
   }, [api.host, api.port]);
+  (0, import_react75.useEffect)(() => {
+    setDefaultMaxConcurrent(String(api.maxConcurrentRuns ?? 4));
+    setDefaultRateLimit(String(api.rateLimitPerMin ?? 120));
+  }, [api.maxConcurrentRuns, api.rateLimitPerMin]);
   const run2 = (task) => {
     setBusy(true);
     setError(null);
@@ -87751,6 +87802,13 @@ function ApiPage({ roster, actions, Section: Section2, Row: Row4 }) {
   const rooms = roster.rooms ?? [];
   const needsLanConfirm = !isLoopback(host) && host.trim() !== api.host;
   const bindDirty = host.trim() !== api.host || Number(port) !== api.port;
+  const defaultMaxValue = parseLimit(defaultMaxConcurrent, 1, 500);
+  const defaultRateValue = parseLimit(defaultRateLimit, 1, 1e4);
+  const defaultsValid = defaultMaxValue !== void 0 && defaultRateValue !== void 0;
+  const defaultsDirty = defaultsValid && (defaultMaxValue !== (api.maxConcurrentRuns ?? 4) || defaultRateValue !== (api.rateLimitPerMin ?? 120));
+  const editMaxValue = parseOptionalLimit(editingMaxConcurrent, 1, 500);
+  const editRateValue = parseOptionalLimit(editingRateLimit, 1, 1e4);
+  const tokenLimitsValid = editMaxValue !== void 0 && editRateValue !== void 0;
   const saveBind = () => {
     if (busy || readOnly) return;
     const portNum = Number(port);
@@ -87763,6 +87821,23 @@ function ApiPage({ roster, actions, Section: Section2, Row: Row4 }) {
       port: portNum,
       confirmLan: !isLoopback(host) ? confirmLan : false
     }));
+  };
+  const saveDefaultLimits = () => {
+    if (busy || readOnly || !defaultsValid) return;
+    void run2(actions.apiSet({ maxConcurrentRuns: defaultMaxValue, rateLimitPerMin: defaultRateValue }));
+  };
+  const startEditLimits = (token) => {
+    setEditingLimits(token.keyId);
+    setEditingMaxConcurrent(String(token.maxConcurrentRuns ?? api.maxConcurrentRuns ?? 4));
+    setEditingRateLimit(String(token.rateLimitPerMin ?? api.rateLimitPerMin ?? 120));
+  };
+  const saveTokenLimits = async (token) => {
+    if (busy || readOnly || !tokenLimitsValid) return;
+    const result = await run2(actions.apiTokenUpdate(token.keyId, {
+      maxConcurrentRuns: editMaxValue,
+      rateLimitPerMin: editRateValue
+    }));
+    if (result !== null) setEditingLimits(null);
   };
   const toggleItem = (list, setter, id) => {
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -87885,6 +87960,54 @@ function ApiPage({ roster, actions, Section: Section2, Row: Row4 }) {
           disabled: busy || readOnly || !bindDirty || needsLanConfirm && !confirmLan,
           onClick: saveBind
         }, t("Save"))
+      ),
+      (0, import_react75.createElement)(
+        Row4,
+        {
+          label: t("Default limits"),
+          settingId: "api-default-limits",
+          hint: t("Used by tokens without their own limits.")
+        },
+        (0, import_react75.createElement)(
+          "div",
+          { className: "bt-api-defaults-controls" },
+          (0, import_react75.createElement)(
+            "label",
+            { className: "bt-api-field" },
+            (0, import_react75.createElement)("span", null, t("Max concurrent runs")),
+            (0, import_react75.createElement)("input", {
+              className: "bt-input bt-set-number",
+              type: "number",
+              min: 1,
+              max: 500,
+              value: defaultMaxConcurrent,
+              disabled: busy || readOnly,
+              "aria-label": t("Max concurrent runs"),
+              onChange: (e) => setDefaultMaxConcurrent(e.target.value)
+            })
+          ),
+          (0, import_react75.createElement)(
+            "label",
+            { className: "bt-api-field" },
+            (0, import_react75.createElement)("span", null, t("Requests / min")),
+            (0, import_react75.createElement)("input", {
+              className: "bt-input bt-set-number",
+              type: "number",
+              min: 1,
+              max: 1e4,
+              value: defaultRateLimit,
+              disabled: busy || readOnly,
+              "aria-label": t("Requests / min"),
+              onChange: (e) => setDefaultRateLimit(e.target.value)
+            })
+          ),
+          (0, import_react75.createElement)("button", {
+            type: "button",
+            className: "bt-soft bt-soft-sm",
+            disabled: busy || readOnly || !defaultsDirty || !defaultsValid,
+            onClick: saveDefaultLimits
+          }, t("Save"))
+        )
       ),
       needsLanConfirm ? (0, import_react75.createElement)(
         "label",
@@ -88049,15 +88172,16 @@ function ApiPage({ roster, actions, Section: Section2, Row: Row4 }) {
             "label",
             { className: "bt-api-field" },
             (0, import_react75.createElement)("span", null, t("Max concurrent runs")),
-            (0, import_react75.createElement)("input", { className: "bt-input", type: "number", min: 1, max: 500, value: maxConcurrent, onChange: (e) => setMaxConcurrent(e.target.value) })
+            (0, import_react75.createElement)("input", { className: "bt-input", type: "number", min: 1, max: 500, placeholder: String(api.maxConcurrentRuns ?? 4), value: maxConcurrent, onChange: (e) => setMaxConcurrent(e.target.value) })
           ),
           (0, import_react75.createElement)(
             "label",
             { className: "bt-api-field" },
             (0, import_react75.createElement)("span", null, t("Requests / min")),
-            (0, import_react75.createElement)("input", { className: "bt-input", type: "number", min: 1, max: 1e4, value: rateLimit, onChange: (e) => setRateLimit(e.target.value) })
+            (0, import_react75.createElement)("input", { className: "bt-input", type: "number", min: 1, max: 1e4, placeholder: String(api.rateLimitPerMin ?? 120), value: rateLimit, onChange: (e) => setRateLimit(e.target.value) })
           )
         ),
+        (0, import_react75.createElement)("span", { className: "bt-set-hint" }, t("Leave blank to use the default limits.")),
         (0, import_react75.createElement)(
           "div",
           { className: "bt-api-form-actions" },
@@ -88071,40 +88195,107 @@ function ApiPage({ roster, actions, Section: Section2, Row: Row4 }) {
         )
       ) : null,
       (api.tokens ?? []).length === 0 ? (0, import_react75.createElement)(Row4, { label: t("No tokens yet") }) : api.tokens.map((token) => (0, import_react75.createElement)(
-        "div",
-        { key: token.keyId, className: "bt-set-row bt-api-token-row" },
+        import_react75.Fragment,
+        { key: token.keyId },
         (0, import_react75.createElement)(
           "div",
-          { className: "bt-set-copy" },
+          { className: "bt-set-row bt-api-token-row" },
           (0, import_react75.createElement)(
             "div",
-            { className: "bt-api-token-title" },
-            (0, import_react75.createElement)("span", null, token.name),
-            (0, import_react75.createElement)("code", { className: "bt-tag" }, `${token.prefix}…`),
-            token.paused ? (0, import_react75.createElement)("span", { className: "bt-tag" }, t("Paused")) : null
+            { className: "bt-set-copy" },
+            (0, import_react75.createElement)(
+              "div",
+              { className: "bt-api-token-title" },
+              (0, import_react75.createElement)("span", null, token.name),
+              (0, import_react75.createElement)("code", { className: "bt-tag" }, `${token.prefix}…`),
+              token.paused ? (0, import_react75.createElement)("span", { className: "bt-tag" }, t("Paused")) : null
+            ),
+            (0, import_react75.createElement)(
+              "span",
+              { className: "bt-set-hint" },
+              `${targetSummary(token)} · ${(token.scopes ?? []).join(", ")} · ${formatTime(token.lastUsedAt)}`
+            ),
+            (0, import_react75.createElement)(
+              "span",
+              { className: "bt-set-hint" },
+              `${t("Max concurrent runs")}: ${token.maxConcurrentRuns ?? api.maxConcurrentRuns ?? 4} · ${t("Requests / min")}: ${token.rateLimitPerMin ?? api.rateLimitPerMin ?? 120}`
+            )
           ),
           (0, import_react75.createElement)(
-            "span",
-            { className: "bt-set-hint" },
-            `${targetSummary(token)} · ${(token.scopes ?? []).join(", ")} · ${formatTime(token.lastUsedAt)}`
+            "div",
+            { className: "bt-set-control bt-api-token-actions" },
+            (0, import_react75.createElement)("button", {
+              type: "button",
+              className: "bt-soft bt-soft-sm",
+              disabled: busy || readOnly,
+              onClick: () => startEditLimits(token)
+            }, t("Edit limits")),
+            (0, import_react75.createElement)("button", {
+              type: "button",
+              className: "bt-soft bt-soft-sm",
+              disabled: busy || readOnly,
+              onClick: () => void run2(actions.apiTokenUpdate(token.keyId, { paused: !token.paused }))
+            }, token.paused ? t("Resume") : t("Pause")),
+            (0, import_react75.createElement)("button", {
+              type: "button",
+              className: "bt-soft bt-soft-sm bt-danger",
+              disabled: busy || readOnly,
+              onClick: () => void run2(actions.apiTokenRevoke(token.keyId))
+            }, t("Revoke"))
           )
         ),
-        (0, import_react75.createElement)(
+        editingLimits === token.keyId ? (0, import_react75.createElement)(
           "div",
-          { className: "bt-set-control bt-api-token-actions" },
-          (0, import_react75.createElement)("button", {
-            type: "button",
-            className: "bt-soft bt-soft-sm",
-            disabled: busy || readOnly,
-            onClick: () => void run2(actions.apiTokenUpdate(token.keyId, { paused: !token.paused }))
-          }, token.paused ? t("Resume") : t("Pause")),
-          (0, import_react75.createElement)("button", {
-            type: "button",
-            className: "bt-soft bt-soft-sm bt-danger",
-            disabled: busy || readOnly,
-            onClick: () => void run2(actions.apiTokenRevoke(token.keyId))
-          }, t("Revoke"))
-        )
+          { className: "bt-api-form bt-api-token-limits-form" },
+          (0, import_react75.createElement)(
+            "div",
+            { className: "bt-api-limits bt-api-limits-two" },
+            (0, import_react75.createElement)(
+              "label",
+              { className: "bt-api-field" },
+              (0, import_react75.createElement)("span", null, t("Max concurrent runs")),
+              (0, import_react75.createElement)("input", {
+                className: "bt-input",
+                type: "number",
+                min: 1,
+                max: 500,
+                value: editingMaxConcurrent,
+                placeholder: String(api.maxConcurrentRuns ?? 4),
+                disabled: busy || readOnly,
+                "aria-label": t("Max concurrent runs"),
+                onChange: (e) => setEditingMaxConcurrent(e.target.value)
+              })
+            ),
+            (0, import_react75.createElement)(
+              "label",
+              { className: "bt-api-field" },
+              (0, import_react75.createElement)("span", null, t("Requests / min")),
+              (0, import_react75.createElement)("input", {
+                className: "bt-input",
+                type: "number",
+                min: 1,
+                max: 1e4,
+                value: editingRateLimit,
+                placeholder: String(api.rateLimitPerMin ?? 120),
+                disabled: busy || readOnly,
+                "aria-label": t("Requests / min"),
+                onChange: (e) => setEditingRateLimit(e.target.value)
+              })
+            )
+          ),
+          (0, import_react75.createElement)("span", { className: "bt-set-hint" }, t("Leave blank to use the default limits.")),
+          (0, import_react75.createElement)(
+            "div",
+            { className: "bt-api-form-actions" },
+            (0, import_react75.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", disabled: busy, onClick: () => setEditingLimits(null) }, t("Cancel")),
+            (0, import_react75.createElement)("button", {
+              type: "button",
+              className: "bt-primary bt-soft-sm",
+              disabled: busy || readOnly || !tokenLimitsValid,
+              onClick: () => void saveTokenLimits(token)
+            }, t("Save"))
+          )
+        ) : null
       ))
     ),
     (0, import_react75.createElement)(
@@ -103110,6 +103301,7 @@ var SEARCH_ENTRIES = [
   { id: "api", label: "API", group: "Connect", page: "api", icon: "api", isPage: true, keywords: "token port client external agent mcp api local server 端口 令牌 本地接口" },
   { id: "api-enable", label: "Enable local API server", group: "Connect", section: "API", page: "api", icon: "api", settingId: "api-enable", keywords: "local api server port bind host http enable 启用本地 API 服务 端口 本地服务" },
   { id: "api-openai-compat", label: "OpenAI compatibility", group: "Connect", section: "API", page: "api", icon: "api", settingId: "api-openai-compat", keywords: "openai compat v1 chat completions endpoint OpenAI 兼容 兼容接口" },
+  { id: "api-default-limits", label: "Default limits", group: "Connect", section: "API", page: "api", icon: "api", settingId: "api-default-limits", keywords: "default limits max concurrent runs rate limit requests per minute throttle concurrency 默认限额 最大并发 限流 每分钟 请求上限 并发数" },
   { id: "api-tokens", label: "Access tokens", group: "Connect", section: "API", page: "api", icon: "api", settingId: "api-tokens", keywords: "access tokens bearer api key create revoke 访问令牌 令牌 Token" },
   { id: "api-audit", label: "Recent API activity", group: "Connect", section: "API", page: "api", icon: "api", settingId: "api-audit", keywords: "audit log api requests activity API 活动 审计日志 请求记录" },
   // Tools
@@ -106824,6 +107016,32 @@ function SettingsDialog({ page, id, roster, actions: hostActions, useUpdate, lea
 
 // src/shared/release-notes-generated.js
 var RELEASE_NOTES = [
+  {
+    "version": "0.8.2",
+    "date": "2026-12-31",
+    "notes": {
+      "zh": {
+        "items": [
+          "设置 → API 可配置默认并发与每分钟限额",
+          "已有令牌可直接编辑并发和限流，无需重建",
+          "Bot 设为私有后，编辑令牌不会悄悄恢复访问",
+          "修复密钥解析取消后并发请求卡住或重复执行",
+          "修复输入 / 菜单重复项、大小写与前导斜杠问题"
+        ],
+        "intro": "API 可配默认限额，并修复令牌与菜单问题"
+      },
+      "en": {
+        "items": [
+          "Settings → API now shows and edits default concurrency and rate limits",
+          "Existing API tokens can edit their limits directly without recreating them",
+          "Editing a token no longer silently re-authorizes a Bot that became private",
+          "Fixed cancelled secret lookups stalling or overlapping concurrent requests",
+          "Fixed duplicate slash-menu entries and normalized leading slashes and case"
+        ],
+        "intro": "Configurable API default limits and reliability fixes"
+      }
+    }
+  },
   {
     "version": "0.8.1",
     "date": "2026-12-31",

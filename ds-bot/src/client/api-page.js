@@ -1,5 +1,5 @@
 // Settings → API: local HTTP/SSE/MCP/OpenAI gateway switch, token management, and audit log.
-import { createElement as h, useCallback, useEffect, useState } from 'react'
+import { createElement as h, Fragment, useCallback, useEffect, useState } from 'react'
 import { Switch } from './bot-settings.js'
 import { dateLocale, t } from './i18n.js'
 
@@ -9,6 +9,8 @@ const OFF = {
   port: 17830,
   boundPort: null,
   openaiCompat: true,
+  maxConcurrentRuns: 4,
+  rateLimitPerMin: 120,
   lanExposed: false,
   status: 'off',
   baseUrl: null,
@@ -25,6 +27,20 @@ const SCOPE_ITEMS = [
   { id: 'approval', label: 'approval', highRisk: true },
   { id: 'team:manage', label: 'team:manage', highRisk: true },
 ]
+
+const parseLimit = (raw, min, max) => {
+  const text = String(raw ?? '').trim()
+  if (text === '') return undefined
+  const num = Number(text)
+  return Number.isInteger(num) && num >= min && num <= max ? num : undefined
+}
+
+const parseOptionalLimit = (raw, min, max) => {
+  const text = String(raw ?? '').trim()
+  if (text === '') return null
+  const num = Number(text)
+  return Number.isInteger(num) && num >= min && num <= max ? num : undefined
+}
 
 function isLoopback(host) {
   const clean = String(host ?? '').trim().toLowerCase()
@@ -81,6 +97,8 @@ export function ApiPage({ roster, actions, Section, Row }) {
   const [host, setHost] = useState(api.host)
   const [port, setPort] = useState(String(api.port ?? 17830))
   const [confirmLan, setConfirmLan] = useState(false)
+  const [defaultMaxConcurrent, setDefaultMaxConcurrent] = useState(String(api.maxConcurrentRuns ?? 4))
+  const [defaultRateLimit, setDefaultRateLimit] = useState(String(api.rateLimitPerMin ?? 120))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
 
@@ -99,6 +117,11 @@ export function ApiPage({ roster, actions, Section, Row }) {
   const [rateLimit, setRateLimit] = useState('')
   const [createdToken, setCreatedToken] = useState(null)
 
+  // Existing token limit editor state
+  const [editingLimits, setEditingLimits] = useState(null)
+  const [editingMaxConcurrent, setEditingMaxConcurrent] = useState('')
+  const [editingRateLimit, setEditingRateLimit] = useState('')
+
   // Audit log viewer state
   const [auditOpen, setAuditOpen] = useState(false)
   const [audit, setAudit] = useState({ entries: [], total: 0 })
@@ -108,6 +131,11 @@ export function ApiPage({ roster, actions, Section, Row }) {
     setPort(String(api.port ?? 17830))
     setConfirmLan(false)
   }, [api.host, api.port])
+
+  useEffect(() => {
+    setDefaultMaxConcurrent(String(api.maxConcurrentRuns ?? 4))
+    setDefaultRateLimit(String(api.rateLimitPerMin ?? 120))
+  }, [api.maxConcurrentRuns, api.rateLimitPerMin])
 
   const run = task => {
     setBusy(true)
@@ -134,6 +162,13 @@ export function ApiPage({ roster, actions, Section, Row }) {
 
   const needsLanConfirm = !isLoopback(host) && host.trim() !== api.host
   const bindDirty = host.trim() !== api.host || Number(port) !== api.port
+  const defaultMaxValue = parseLimit(defaultMaxConcurrent, 1, 500)
+  const defaultRateValue = parseLimit(defaultRateLimit, 1, 10_000)
+  const defaultsValid = defaultMaxValue !== undefined && defaultRateValue !== undefined
+  const defaultsDirty = defaultsValid && (defaultMaxValue !== (api.maxConcurrentRuns ?? 4) || defaultRateValue !== (api.rateLimitPerMin ?? 120))
+  const editMaxValue = parseOptionalLimit(editingMaxConcurrent, 1, 500)
+  const editRateValue = parseOptionalLimit(editingRateLimit, 1, 10_000)
+  const tokenLimitsValid = editMaxValue !== undefined && editRateValue !== undefined
 
   const saveBind = () => {
     if (busy || readOnly) return
@@ -147,6 +182,26 @@ export function ApiPage({ roster, actions, Section, Row }) {
       port: portNum,
       confirmLan: !isLoopback(host) ? confirmLan : false,
     }))
+  }
+
+  const saveDefaultLimits = () => {
+    if (busy || readOnly || !defaultsValid) return
+    void run(actions.apiSet({ maxConcurrentRuns: defaultMaxValue, rateLimitPerMin: defaultRateValue }))
+  }
+
+  const startEditLimits = token => {
+    setEditingLimits(token.keyId)
+    setEditingMaxConcurrent(String(token.maxConcurrentRuns ?? api.maxConcurrentRuns ?? 4))
+    setEditingRateLimit(String(token.rateLimitPerMin ?? api.rateLimitPerMin ?? 120))
+  }
+
+  const saveTokenLimits = async token => {
+    if (busy || readOnly || !tokenLimitsValid) return
+    const result = await run(actions.apiTokenUpdate(token.keyId, {
+      maxConcurrentRuns: editMaxValue,
+      rateLimitPerMin: editRateValue,
+    }))
+    if (result !== null) setEditingLimits(null)
   }
 
   const toggleItem = (list, setter, id) => {
@@ -250,6 +305,42 @@ export function ApiPage({ roster, actions, Section, Row }) {
           disabled: busy || readOnly || !bindDirty || (needsLanConfirm && !confirmLan),
           onClick: saveBind,
         }, t('Save'))),
+      h(Row, {
+        label: t('Default limits'),
+        settingId: 'api-default-limits',
+        hint: t('Used by tokens without their own limits.'),
+      },
+      h('div', { className: 'bt-api-defaults-controls' },
+        h('label', { className: 'bt-api-field' },
+          h('span', null, t('Max concurrent runs')),
+          h('input', {
+            className: 'bt-input bt-set-number',
+            type: 'number',
+            min: 1,
+            max: 500,
+            value: defaultMaxConcurrent,
+            disabled: busy || readOnly,
+            'aria-label': t('Max concurrent runs'),
+            onChange: e => setDefaultMaxConcurrent(e.target.value),
+          })),
+        h('label', { className: 'bt-api-field' },
+          h('span', null, t('Requests / min')),
+          h('input', {
+            className: 'bt-input bt-set-number',
+            type: 'number',
+            min: 1,
+            max: 10000,
+            value: defaultRateLimit,
+            disabled: busy || readOnly,
+            'aria-label': t('Requests / min'),
+            onChange: e => setDefaultRateLimit(e.target.value),
+          })),
+        h('button', {
+          type: 'button',
+          className: 'bt-soft bt-soft-sm',
+          disabled: busy || readOnly || !defaultsDirty || !defaultsValid,
+          onClick: saveDefaultLimits,
+        }, t('Save')))),
       needsLanConfirm
         ? h('label', { className: 'bt-api-warn-check' },
           h('input', { type: 'checkbox', checked: confirmLan, onChange: e => setConfirmLan(e.target.checked) }),
@@ -357,10 +448,11 @@ export function ApiPage({ roster, actions, Section, Row }) {
             h('input', { className: 'bt-input', type: 'number', min: 1, max: 3650, placeholder: t('Never expires'), value: expireDays, onChange: e => setExpireDays(e.target.value) })),
           h('label', { className: 'bt-api-field' },
             h('span', null, t('Max concurrent runs')),
-            h('input', { className: 'bt-input', type: 'number', min: 1, max: 500, value: maxConcurrent, onChange: e => setMaxConcurrent(e.target.value) })),
+            h('input', { className: 'bt-input', type: 'number', min: 1, max: 500, placeholder: String(api.maxConcurrentRuns ?? 4), value: maxConcurrent, onChange: e => setMaxConcurrent(e.target.value) })),
           h('label', { className: 'bt-api-field' },
             h('span', null, t('Requests / min')),
-            h('input', { className: 'bt-input', type: 'number', min: 1, max: 10000, value: rateLimit, onChange: e => setRateLimit(e.target.value) }))),
+            h('input', { className: 'bt-input', type: 'number', min: 1, max: 10000, placeholder: String(api.rateLimitPerMin ?? 120), value: rateLimit, onChange: e => setRateLimit(e.target.value) }))),
+        h('span', { className: 'bt-set-hint' }, t('Leave blank to use the default limits.')),
         h('div', { className: 'bt-api-form-actions' },
           h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setCreating(false) }, t('Cancel')),
           h('button', {
@@ -373,28 +465,75 @@ export function ApiPage({ roster, actions, Section, Row }) {
 
     (api.tokens ?? []).length === 0
       ? h(Row, { label: t('No tokens yet') })
-      : api.tokens.map(token => h('div', { key: token.keyId, className: 'bt-set-row bt-api-token-row' },
-        h('div', { className: 'bt-set-copy' },
-          h('div', { className: 'bt-api-token-title' },
-            h('span', null, token.name),
-            h('code', { className: 'bt-tag' }, `${token.prefix}…`),
-            token.paused ? h('span', { className: 'bt-tag' }, t('Paused')) : null),
-          h('span', { className: 'bt-set-hint' },
-            `${targetSummary(token)} · ${(token.scopes ?? []).join(', ')} · ${formatTime(token.lastUsedAt)}`)),
-        h('div', { className: 'bt-set-control bt-api-token-actions' },
-          h('button', {
-            type: 'button',
-            className: 'bt-soft bt-soft-sm',
-            disabled: busy || readOnly,
-            onClick: () => void run(actions.apiTokenUpdate(token.keyId, { paused: !token.paused })),
-          }, token.paused ? t('Resume') : t('Pause')),
-          h('button', {
-            type: 'button',
-            className: 'bt-soft bt-soft-sm bt-danger',
-            disabled: busy || readOnly,
-            onClick: () => void run(actions.apiTokenRevoke(token.keyId)),
-          }, t('Revoke')))))),
-
+      : api.tokens.map(token => h(Fragment, { key: token.keyId },
+        h('div', { className: 'bt-set-row bt-api-token-row' },
+          h('div', { className: 'bt-set-copy' },
+            h('div', { className: 'bt-api-token-title' },
+              h('span', null, token.name),
+              h('code', { className: 'bt-tag' }, `${token.prefix}…`),
+              token.paused ? h('span', { className: 'bt-tag' }, t('Paused')) : null),
+            h('span', { className: 'bt-set-hint' },
+              `${targetSummary(token)} · ${(token.scopes ?? []).join(', ')} · ${formatTime(token.lastUsedAt)}`),
+            h('span', { className: 'bt-set-hint' },
+              `${t('Max concurrent runs')}: ${token.maxConcurrentRuns ?? api.maxConcurrentRuns ?? 4} · ${t('Requests / min')}: ${token.rateLimitPerMin ?? api.rateLimitPerMin ?? 120}`)),
+          h('div', { className: 'bt-set-control bt-api-token-actions' },
+            h('button', {
+              type: 'button',
+              className: 'bt-soft bt-soft-sm',
+              disabled: busy || readOnly,
+              onClick: () => startEditLimits(token),
+            }, t('Edit limits')),
+            h('button', {
+              type: 'button',
+              className: 'bt-soft bt-soft-sm',
+              disabled: busy || readOnly,
+              onClick: () => void run(actions.apiTokenUpdate(token.keyId, { paused: !token.paused })),
+            }, token.paused ? t('Resume') : t('Pause')),
+            h('button', {
+              type: 'button',
+              className: 'bt-soft bt-soft-sm bt-danger',
+              disabled: busy || readOnly,
+              onClick: () => void run(actions.apiTokenRevoke(token.keyId)),
+            }, t('Revoke')))),
+        editingLimits === token.keyId
+          ? h('div', { className: 'bt-api-form bt-api-token-limits-form' },
+            h('div', { className: 'bt-api-limits bt-api-limits-two' },
+              h('label', { className: 'bt-api-field' },
+                h('span', null, t('Max concurrent runs')),
+                h('input', {
+                  className: 'bt-input',
+                  type: 'number',
+                  min: 1,
+                  max: 500,
+                  value: editingMaxConcurrent,
+                  placeholder: String(api.maxConcurrentRuns ?? 4),
+                  disabled: busy || readOnly,
+                  'aria-label': t('Max concurrent runs'),
+                  onChange: e => setEditingMaxConcurrent(e.target.value),
+                })),
+              h('label', { className: 'bt-api-field' },
+                h('span', null, t('Requests / min')),
+                h('input', {
+                  className: 'bt-input',
+                  type: 'number',
+                  min: 1,
+                  max: 10000,
+                  value: editingRateLimit,
+                  placeholder: String(api.rateLimitPerMin ?? 120),
+                  disabled: busy || readOnly,
+                  'aria-label': t('Requests / min'),
+                  onChange: e => setEditingRateLimit(e.target.value),
+                }))),
+            h('span', { className: 'bt-set-hint' }, t('Leave blank to use the default limits.')),
+            h('div', { className: 'bt-api-form-actions' },
+              h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy, onClick: () => setEditingLimits(null) }, t('Cancel')),
+              h('button', {
+                type: 'button',
+                className: 'bt-primary bt-soft-sm',
+                disabled: busy || readOnly || !tokenLimitsValid,
+                onClick: () => void saveTokenLimits(token),
+              }, t('Save'))))
+          : null))),
     h(Section, {
       title: t('Recent API activity'),
       settingId: 'api-audit',

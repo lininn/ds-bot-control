@@ -109,6 +109,7 @@ export const SEARCH_ENTRIES = [
   { id: 'api', label: 'API', group: 'Connect', page: 'api', icon: 'api', isPage: true, keywords: 'token port client external agent mcp api local server 端口 令牌 本地接口' },
   { id: 'api-enable', label: 'Enable local API server', group: 'Connect', section: 'API', page: 'api', icon: 'api', settingId: 'api-enable', keywords: 'local api server port bind host http enable 启用本地 API 服务 端口 本地服务' },
   { id: 'api-openai-compat', label: 'OpenAI compatibility', group: 'Connect', section: 'API', page: 'api', icon: 'api', settingId: 'api-openai-compat', keywords: 'openai compat v1 chat completions endpoint OpenAI 兼容 兼容接口' },
+  { id: 'api-default-limits', label: 'Default limits', group: 'Connect', section: 'API', page: 'api', icon: 'api', settingId: 'api-default-limits', keywords: 'default limits max concurrent runs rate limit requests per minute throttle concurrency 默认限额 最大并发 限流 每分钟 请求上限 并发数' },
   { id: 'api-tokens', label: 'Access tokens', group: 'Connect', section: 'API', page: 'api', icon: 'api', settingId: 'api-tokens', keywords: 'access tokens bearer api key create revoke 访问令牌 令牌 Token' },
   { id: 'api-audit', label: 'Recent API activity', group: 'Connect', section: 'API', page: 'api', icon: 'api', settingId: 'api-audit', keywords: 'audit log api requests activity API 活动 审计日志 请求记录' },
 
