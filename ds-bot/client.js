@@ -107017,6 +107017,26 @@ function SettingsDialog({ page, id, roster, actions: hostActions, useUpdate, lea
 // src/shared/release-notes-generated.js
 var RELEASE_NOTES = [
   {
+    "version": "0.8.3",
+    "date": "2026-12-31",
+    "notes": {
+      "zh": {
+        "items": [
+          "修复打包版 run_code 沙箱启动失败的权限错误",
+          "Code Mode 会话中的 bash、read、grep 等工具恢复可用"
+        ],
+        "intro": "修复打包版 Code Mode 沙箱无法启动的问题"
+      },
+      "en": {
+        "items": [
+          "Fixed run_code sandbox failing to start in packaged builds because Node --permission could not resolve modules inside app.asar",
+          "Code Mode sessions can use bash/read/grep and other tools inside the sandbox again"
+        ],
+        "intro": "Fixed Code Mode sandbox startup on packaged builds"
+      }
+    }
+  },
+  {
     "version": "0.8.2",
     "date": "2026-12-31",
     "notes": {

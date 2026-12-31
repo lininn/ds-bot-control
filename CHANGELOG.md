@@ -2,6 +2,12 @@
 
 All notable changes to DS Bot are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can contain breaking changes.
 
+## [0.8.3] - 2026-12-31
+
+### Fixed
+
+- **Code Mode on packaged builds**: the QuickJS WASM sandbox workers, `@lininn/ds-bot`'s `package.json`, and the QuickJS runtime packages are now unpacked beside `app.asar` in the desktop app. Node `--permission` no longer blocks module resolution inside `app.asar`, so `run_code` starts instead of failing with `ERR_ACCESS_DENIED`, and Code Mode sessions can call `bash`, `read`, `grep` and other tools inside the sandbox again.
+
 ## [0.8.2] - 2026-12-31
 
 ### Added
