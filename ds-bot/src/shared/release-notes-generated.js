@@ -1,6 +1,32 @@
 // Generated from src/shared/release-notes.json and ../CHANGELOG.md by `npm run build` (scripts/build-client.mjs). Do not edit by hand.
 export const RELEASE_NOTES = [
   {
+    "version": "0.8.2",
+    "date": "2026-12-31",
+    "notes": {
+      "zh": {
+        "items": [
+          "设置 → API 可配置默认并发与每分钟限额",
+          "已有令牌可直接编辑并发和限流，无需重建",
+          "Bot 设为私有后，编辑令牌不会悄悄恢复访问",
+          "修复密钥解析取消后并发请求卡住或重复执行",
+          "修复输入 / 菜单重复项、大小写与前导斜杠问题"
+        ],
+        "intro": "API 可配默认限额，并修复令牌与菜单问题"
+      },
+      "en": {
+        "items": [
+          "Settings → API now shows and edits default concurrency and rate limits",
+          "Existing API tokens can edit their limits directly without recreating them",
+          "Editing a token no longer silently re-authorizes a Bot that became private",
+          "Fixed cancelled secret lookups stalling or overlapping concurrent requests",
+          "Fixed duplicate slash-menu entries and normalized leading slashes and case"
+        ],
+        "intro": "Configurable API default limits and reliability fixes"
+      }
+    }
+  },
+  {
     "version": "0.8.1",
     "date": "2026-12-31",
     "notes": {

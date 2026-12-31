@@ -2,6 +2,18 @@
 
 All notable changes to DS Bot are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can contain breaking changes.
 
+## [0.8.2] - 2026-12-31
+
+### Added
+
+- **API limits in Settings**: the API page now shows and edits the server default concurrency and requests-per-minute limits, displays each token's effective limits, and lets you edit limits on existing tokens without recreating them.
+
+### Fixed
+
+- **Private Bot API tokens**: editing a token's rooms or target scope no longer re-authorizes a Bot that has since become private, and stored token targets stay filtered so privacy changes remain revoked until explicitly confirmed again ([#4958](https://github.com/Fei-Craft/DS-Bot/pull/4958)).
+- **Secret provider aborts**: an aborted secret resolution batch is evicted from the in-flight map immediately, so concurrent callers start a fresh request instead of waiting on a cancelled batch or overlapping provider calls ([#4961](https://github.com/Fei-Craft/DS-Bot/pull/4961)).
+- **Composer slash menus**: `/` menus normalize leading slashes and case, remove duplicate commands, skills and files, and keep long titles and section headers from overflowing ([#4964](https://github.com/Fei-Craft/DS-Bot/pull/4964)).
+
 ## [0.8.1] - 2026-12-31
 
 ### Added
